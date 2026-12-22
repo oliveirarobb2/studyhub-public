@@ -1,0 +1,164 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #3a3a3a transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #3a3a3a;
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+.markdown-preview {
+  line-height: 1.7;
+  color: #e2e8f0;
+}
+
+.markdown-preview h1 {
+  font-size: 1.65rem;
+  font-weight: 700;
+  margin: 0.75rem 0 0.5rem;
+  color: #f8fafc;
+}
+
+.markdown-preview h2 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  margin: 1.2rem 0 0.45rem;
+  color: #f4f4f5;
+  border-bottom: 1px solid #2e2e2e;
+  padding-bottom: 0.25rem;
+}
+
+.markdown-preview h3 {
+  font-size: 1.08rem;
+  font-weight: 600;
+  margin: 1rem 0 0.35rem;
+  color: #e2e8f0;
+}
+
+.markdown-preview p {
+  margin: 0.55rem 0;
+}
+
+.markdown-preview .para-indent {
+  display: inline-block;
+  width: 2em;
+}
+
+.markdown-preview.indent-paragraphs p {
+  text-indent: 2em;
+}
+
+.markdown-preview.indent-paragraphs p:has(> .para-indent:first-child),
+.markdown-preview.indent-paragraphs li p,
+.markdown-preview.indent-paragraphs blockquote p {
+  text-indent: 0;
+}
+
+.markdown-preview ul,
+.markdown-preview ol {
+  margin: 0.5rem 0;
+  padding-left: 1.4rem;
+}
+
+.markdown-preview ul {
+  list-style-type: disc;
+}
+
+.markdown-preview ol {
+  list-style-type: decimal;
+}
+
+.markdown-preview li {
+  margin: 0.22rem 0;
+}
+
+.markdown-preview blockquote {
+  border-left: 3px solid #6366f1;
+  padding: 0.35rem 0.9rem;
+  margin: 0.75rem 0;
+  background: rgba(99, 102, 241, 0.08);
+  border-radius: 0 0.4rem 0.4rem 0;
+  color: #cbd5e1;
+}
+
+.markdown-preview code {
+  background: #1a1a1a;
+  border: 1px solid #333333;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  font-size: 0.87em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.markdown-preview pre {
+  background: #0f0f0f;
+  border: 1px solid #2e2e2e;
+  border-radius: 0.6rem;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+}
+
+.markdown-preview pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.markdown-preview a {
+  color: #818cf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdown-preview .wiki-link {
+  background: rgba(99, 102, 241, 0.16);
+  color: #a5b4fc;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.35rem;
+  text-decoration: none;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.markdown-preview .wiki-link:hover {
+  background: rgba(99, 102, 241, 0.28);
+}
+
+.markdown-preview .katex-display {
+  margin: 0.9rem 0;
+  padding: 0.75rem;
+  background: rgba(20, 20, 20, 0.9);
+  border: 1px solid #2e2e2e;
+  border-radius: 0.6rem;
+  overflow-x: auto;
+}
+
+.markdown-preview hr {
+  border-color: #2e2e2e;
+  margin: 1rem 0;
+}

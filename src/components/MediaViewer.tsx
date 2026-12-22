@@ -1,0 +1,593 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Clock,
+  ExternalLink,
+  FileUp,
+  Loader2,
+  Mic,
+  Plus,
+  Sparkles,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import type { Annotation, AppSettings, StudyItem } from '../types';
+import { db, uid } from '../db';
+import { askGemini } from '../lib/gemini';
+import { extractYouTubeId, formatTimestamp } from '../lib/markdown';
+
+interface MediaViewerProps {
+  item: StudyItem;
+  settings: AppSettings;
+  onUpdate: (patch: Partial<StudyItem>) => void;
+  onAskGeminiImage?: (dataUrl: string, prompt: string) => void;
+}
+
+export const MediaViewer: React.FC<MediaViewerProps> = ({
+  item,
+  settings,
+  onUpdate,
+  onAskGeminiImage,
+}) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [newNote, setNewNote] = useState('');
+  const [newPage, setNewPage] = useState('');
+  const [newTime, setNewTime] = useState('');
+  const [ytStart, setYtStart] = useState<number | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let activeUrl: string | null = null;
+    if (item.blobKey) {
+      db.files.get(item.blobKey).then((rec) => {
+        if (rec?.blob) {
+          activeUrl = URL.createObjectURL(rec.blob);
+          setBlobUrl(activeUrl);
+        }
+      });
+    } else {
+      setBlobUrl(null);
+    }
+    return () => {
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
+    };
+  }, [item.blobKey]);
+
+  const handleFileUpload = async (file: File) => {
+    const key = item.blobKey || uid('file');
+    await db.files.put({
+      id: key,
+      blob: file,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      updatedAt: Date.now(),
+    });
+    onUpdate({
+      blobKey: key,
+      fileName: file.name,
+      mimeType: file.type,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const toggleRecording = async () => {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      rec.onstop = async () => {
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        stream.getTracks().forEach((t) => t.stop());
+        const file = new File([blob], `recording-${Date.now()}.webm`, {
+          type: 'audio/webm',
+        });
+        await handleFileUpload(file);
+      };
+      rec.start();
+      mediaRecorderRef.current = rec;
+      setRecording(true);
+    } catch {
+      alert('Microphone access was denied or unavailable.');
+    }
+  };
+
+  const addAnnotation = () => {
+    if (!newNote.trim()) return;
+    const ann: Annotation = {
+      id: uid('ann'),
+      text: newNote.trim(),
+      createdAt: Date.now(),
+    };
+    if (item.type === 'pdf' && newPage.trim()) {
+      ann.page = Number(newPage) || undefined;
+    }
+    if (item.type === 'audio') {
+      const current = audioRef.current?.currentTime ?? 0;
+      ann.timestamp = newTime.trim() ? Number(newTime) : Math.floor(current);
+    }
+    if (item.type === 'youtube' && newTime.trim()) {
+      ann.timestamp = parseTimeInput(newTime);
+    }
+    onUpdate({
+      annotations: [...item.annotations, ann],
+      updatedAt: Date.now(),
+    });
+    setNewNote('');
+    setNewPage('');
+    setNewTime('');
+  };
+
+  const deleteAnnotation = (id: string) => {
+    onUpdate({
+      annotations: item.annotations.filter((a) => a.id !== id),
+      updatedAt: Date.now(),
+    });
+  };
+
+  const jumpToTimestamp = (sec: number) => {
+    if (item.type === 'audio' && audioRef.current) {
+      audioRef.current.currentTime = sec;
+      audioRef.current.play().catch(() => {});
+    } else if (item.type === 'youtube') {
+      setYtStart(sec);
+    }
+  };
+
+  const handleImageOcr = async () => {
+    if (!item.blobKey || !onAskGeminiImage) return;
+    const rec = await db.files.get(item.blobKey);
+    if (!rec?.blob) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onAskGeminiImage(
+          reader.result,
+          'Transcribe all text and equations from this image verbatim in its original language. Format math in LaTeX ($...$ inline, $$...$$ block). Output ONLY the transcribed content — no headings, no intro, no summary, no commentary.'
+        );
+      }
+    };
+    reader.readAsDataURL(rec.blob);
+  };
+
+  const handleAudioTranscribe = async () => {
+    if (!item.blobKey || transcribing) return;
+    setTranscribing(true);
+    setTranscribeError(null);
+    try {
+      const rec = await db.files.get(item.blobKey);
+      if (!rec?.blob) throw new Error('Audio file not found locally.');
+      // Ensure .ogg / .m4a / .mp3 WhatsApp audio files always send a valid audio/* mime type
+      const name = (item.fileName || rec.name || '').toLowerCase();
+      const inferredMime =
+        name.endsWith('.ogg') || name.endsWith('.opus')
+          ? 'audio/ogg'
+          : name.endsWith('.mp3')
+          ? 'audio/mp3'
+          : name.endsWith('.m4a')
+          ? 'audio/mp4'
+          : name.endsWith('.wav')
+          ? 'audio/wav'
+          : rec.blob.type || item.mimeType || 'audio/webm';
+      const typedBlob =
+        rec.blob.type && rec.blob.type.startsWith('audio/')
+          ? rec.blob
+          : new Blob([rec.blob], { type: inferredMime });
+
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Could not read audio file.'));
+        reader.onerror = () => reject(new Error('Could not read audio file.'));
+        reader.readAsDataURL(typedBlob);
+      });
+
+      const result = await askGemini({
+        prompt:
+          'Transcribe the spoken audio verbatim in its original language. Output ONLY the exact transcript text — no headings, no quotes, no summary, no commentary, no key points.',
+        mode: 'item',
+        contextText: `Audio title: ${item.title}`,
+        attachmentDataUrl: dataUrl,
+        settings,
+      });
+
+      onUpdate({
+        transcript: result.reply.trim(),
+        updatedAt: Date.now(),
+      });
+    } catch (err: any) {
+      setTranscribeError(err?.message || 'Audio transcription failed.');
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const ytId = item.type === 'youtube' ? extractYouTubeId(item.url || '') : null;
+
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden">
+      {/* Main media pane */}
+      <div className="flex-1 min-w-0 flex flex-col bg-[#0c0c0c] overflow-y-auto">
+        <input
+          ref={fileInputRef}
+          type="file"
+          className="hidden"
+          accept={
+            item.type === 'pdf'
+              ? 'application/pdf'
+              : item.type === 'audio'
+              ? 'audio/*'
+              : 'image/*'
+          }
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleFileUpload(f);
+            e.target.value = '';
+          }}
+        />
+
+        {item.type === 'pdf' && (
+          <div className="flex flex-col h-full min-h-0">
+            <div className="flex items-center justify-between px-4 py-2 border-b border-surface-border bg-surface-raised/60">
+              <span className="text-xs text-slate-400 truncate">
+                {item.fileName || 'No PDF attached yet'}
+              </span>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                {item.fileName ? 'Replace PDF' : 'Upload PDF'}
+              </button>
+            </div>
+            {blobUrl ? (
+              <iframe
+                src={blobUrl}
+                title={item.title}
+                className="w-full flex-1 bg-white border-0"
+              />
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+                <FileUp className="w-10 h-10 text-slate-600 mb-3" />
+                <p className="text-sm text-slate-300 font-medium">
+                  Upload a PDF from a teacher, book, or paper
+                </p>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm">
+                  Stored locally in your browser (IndexedDB) and ready to sync to your Google Drive folder.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="mt-4 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-500 hover:bg-indigo-400 text-white"
+                >
+                  Choose PDF File
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {item.type === 'audio' && (
+          <div className="p-6 max-w-2xl mx-auto w-full space-y-5">
+            <div className="rounded-xl border border-surface-border bg-surface-raised p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100">Lecture / Voice Audio</h3>
+                  <p className="text-xs text-slate-400">
+                    {item.fileName || 'Record straight from your mic or upload an audio file.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {blobUrl && (
+                    <button
+                      type="button"
+                      onClick={handleAudioTranscribe}
+                      disabled={transcribing}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30 disabled:opacity-60 transition"
+                      title="Transcribe audio straight into the Transcript / Audio Summary box below"
+                    >
+                      {transcribing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {transcribing ? 'Transcribing…' : 'Transcribe Audio'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={toggleRecording}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      recording
+                        ? 'bg-rose-500 text-white animate-pulse'
+                        : 'bg-surface-hover border border-surface-border text-slate-200 hover:bg-rose-500/20'
+                    }`}
+                  >
+                    {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    {recording ? 'Stop Recording' : 'Record Mic'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    Upload
+                  </button>
+                </div>
+              </div>
+              {blobUrl && (
+                <audio ref={audioRef} controls src={blobUrl} className="w-full" />
+              )}
+              {transcribeError && (
+                <p className="text-xs text-rose-400">{transcribeError}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-center text-xs uppercase tracking-wider text-slate-400 font-medium">
+                Transcription
+              </label>
+              <textarea
+                value={item.transcript || ''}
+                onChange={(e) => onUpdate({ transcript: e.target.value, updatedAt: Date.now() })}
+                placeholder="Paste a transcript or key spoken points here so Gemini can search across your audios…"
+                className="w-full h-44 rounded-xl bg-surface-raised border border-surface-border p-3.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {item.type === 'youtube' && (
+          <div className="p-5 flex flex-col gap-4 h-full min-h-0">
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={item.url || ''}
+                onChange={(e) => onUpdate({ url: e.target.value, updatedAt: Date.now() })}
+                placeholder="Paste YouTube URL (e.g. https://www.youtube.com/watch?v=...)"
+                className="flex-1 rounded-lg bg-surface-raised border border-surface-border px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+              {item.url && (
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-2 rounded-lg bg-surface-raised border border-surface-border text-slate-300 hover:text-white"
+                  title="Open on YouTube"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
+            </div>
+            {ytId ? (
+              <div className="flex-1 min-h-[280px] rounded-xl overflow-hidden border border-surface-border bg-black">
+                <iframe
+                  key={`${ytId}_${ytStart ?? 0}`}
+                  src={`https://www.youtube.com/embed/${ytId}${
+                    ytStart !== null ? `?start=${ytStart}&autoplay=1` : ''
+                  }`}
+                  title={item.title}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="w-full h-full border-0"
+                />
+              </div>
+            ) : (
+              <div className="flex-1 flex items-center justify-center rounded-xl border border-dashed border-surface-border text-slate-500 text-sm">
+                Paste a valid YouTube link above to embed the lecture player.
+              </div>
+            )}
+          </div>
+        )}
+
+        {item.type === 'link' && (
+          <div className="p-6 max-w-2xl mx-auto w-full space-y-4">
+            <div className="rounded-xl border border-surface-border bg-surface-raised p-5 space-y-3">
+              <label className="text-xs uppercase tracking-wider text-slate-400">URL</label>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={item.url || ''}
+                  onChange={(e) => onUpdate({ url: e.target.value, updatedAt: Date.now() })}
+                  placeholder="https://..."
+                  className="flex-1 rounded-lg bg-surface border border-surface-border px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+                {item.url && (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium"
+                  >
+                    Open <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs uppercase tracking-wider text-slate-400">Notes</label>
+              <textarea
+                value={item.content}
+                onChange={(e) => onUpdate({ content: e.target.value, updatedAt: Date.now() })}
+                placeholder="Key takeaways, quotes, or formulas from this link…"
+                className="w-full h-64 rounded-xl bg-surface-raised border border-surface-border p-4 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {item.type === 'image' && (
+          <div className="flex flex-col h-full min-h-0">
+            <div className="flex items-center justify-between px-4 py-2 border-b border-surface-border bg-surface-raised/60">
+              <span className="text-xs text-slate-400 truncate">
+                {item.fileName || 'No photo attached yet'}
+              </span>
+              <div className="flex items-center gap-2">
+                {blobUrl && (
+                  <button
+                    type="button"
+                    onClick={handleImageOcr}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Extract Text / LaTeX
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  {blobUrl ? 'Replace' : 'Upload Photo'}
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 flex items-center justify-center p-6 overflow-auto">
+              {blobUrl ? (
+                <img
+                  src={blobUrl}
+                  alt={item.title}
+                  className="max-w-full max-h-full rounded-lg border border-surface-border shadow-xl"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-5 py-3 rounded-xl border border-dashed border-surface-border text-slate-400 hover:text-slate-200 hover:border-indigo-500 text-sm"
+                >
+                  Click to upload a photo, whiteboard shot, or diagram
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Right side: Linked Annotations / Timestamps / Page Notes */}
+      <aside className="w-72 shrink-0 border-l border-surface-border bg-surface-raised/50 flex flex-col min-h-0">
+        <div className="px-3.5 py-2.5 border-b border-surface-border">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            Annotations & Notes
+          </h4>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          {item.annotations.length === 0 && (
+            <p className="text-xs text-slate-500 italic p-2">
+              No annotations yet. Add highlights, page refs, or timestamps below.
+            </p>
+          )}
+          {item.annotations.map((ann) => (
+            <div
+              key={ann.id}
+              className="group rounded-lg bg-surface border border-surface-border p-2.5 text-xs space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {typeof ann.page === 'number' && (
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono text-[10px]">
+                      p.{ann.page}
+                    </span>
+                  )}
+                  {typeof ann.timestamp === 'number' && (
+                    <button
+                      type="button"
+                      onClick={() => jumpToTimestamp(ann.timestamp!)}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] hover:bg-emerald-500/30"
+                      title="Jump to timestamp"
+                    >
+                      <Clock className="w-2.5 h-2.5" />
+                      {formatTimestamp(ann.timestamp)}
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteAnnotation(ann.id)}
+                  className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
+                  title="Delete annotation"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+              <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{ann.text}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="p-3 border-t border-surface-border space-y-2 bg-surface/50">
+          <div className="flex gap-2">
+            {item.type === 'pdf' && (
+              <input
+                type="number"
+                min={1}
+                value={newPage}
+                onChange={(e) => setNewPage(e.target.value)}
+                placeholder="Page #"
+                className="w-20 rounded-md bg-surface border border-surface-border px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+              />
+            )}
+            {(item.type === 'youtube' || item.type === 'audio') && (
+              <input
+                type="text"
+                value={newTime}
+                onChange={(e) => setNewTime(e.target.value)}
+                placeholder={item.type === 'audio' ? 'Auto or 90' : 'mm:ss'}
+                className="w-24 rounded-md bg-surface border border-surface-border px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+              />
+            )}
+          </div>
+          <textarea
+            value={newNote}
+            onChange={(e) => setNewNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addAnnotation();
+            }}
+            placeholder="Add annotation… (Ctrl+Enter)"
+            rows={2}
+            className="w-full rounded-md bg-surface border border-surface-border px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
+          />
+          <button
+            type="button"
+            onClick={addAnnotation}
+            className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Annotation
+          </button>
+        </div>
+      </aside>
+    </div>
+  );
+};
+
+function parseTimeInput(raw: string): number | undefined {
+  const s = raw.trim();
+  if (!s) return undefined;
+  if (s.includes(':')) {
+    const parts = s.split(':').map(Number);
+    if (parts.some(Number.isNaN)) return undefined;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  const n = Number(s);
+  return Number.isNaN(n) ? undefined : n;
+}

@@ -1,0 +1,1706 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookMarked,
+  Cloud,
+  FileText,
+  FolderKanban,
+  GraduationCap,
+  Grid2x2,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  List,
+  Loader2,
+  Mic,
+  PenLine,
+  PenTool,
+  Pin,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Trash2,
+  Upload,
+  Youtube,
+  FileUp,
+  ChevronDown,
+  ChevronRight,
+  NotebookPen,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  ItemType,
+  Space,
+  SpaceCategory,
+  StudyItem,
+} from './types';
+import { ITEM_TYPE_LABELS, SPACE_CATEGORY_META } from './types';
+import {
+  db,
+  ensureSeedData,
+  loadSettings,
+  saveSettings,
+  uid,
+} from './db';
+import { NoteEditor } from './components/NoteEditor';
+import { CanvasEditor } from './components/CanvasEditor';
+import { MediaViewer } from './components/MediaViewer';
+import { GeminiDrawer } from './components/GeminiDrawer';
+import { SettingsModal } from './components/SettingsModal';
+import { NewSpaceModal } from './components/NewSpaceModal';
+import { LoginGate } from './components/LoginGate';
+import { IS_DEMO_MODE } from './lib/demo';
+import {
+  checkServerDriveStatus,
+  hasActiveDriveToken,
+  isServerDriveConnected,
+  restoreLibraryFromDrive,
+  syncLibraryToDrive,
+} from './lib/googleDrive';
+
+const TYPE_ICONS: Record<ItemType, React.FC<{ className?: string }>> = {
+  note: FileText,
+  canvas: PenTool,
+  pdf: FileUp,
+  audio: Mic,
+  youtube: Youtube,
+  link: Link2,
+  image: ImageIcon,
+};
+
+const TYPE_COLORS: Record<ItemType, string> = {
+  note: 'text-indigo-300 bg-indigo-500/15 border-indigo-500/25',
+  canvas: 'text-purple-300 bg-purple-500/15 border-purple-500/25',
+  pdf: 'text-rose-300 bg-rose-500/15 border-rose-500/25',
+  audio: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/25',
+  youtube: 'text-red-300 bg-red-500/15 border-red-500/25',
+  link: 'text-sky-300 bg-sky-500/15 border-sky-500/25',
+  image: 'text-amber-300 bg-amber-500/15 border-amber-500/25',
+};
+
+const CATEGORY_ICONS: Record<SpaceCategory, React.FC<{ className?: string }>> = {
+  class: GraduationCap,
+  topic: BookMarked,
+  project: FolderKanban,
+};
+
+type NavFilter = 'all' | 'pinned' | 'sketch' | string; // space.id
+
+const SKETCH_SPACE_ID = 'sketch';
+
+export default function App() {
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [items, setItems] = useState<StudyItem[]>([]);
+  const [ready, setReady] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [totpRequired, setTotpRequired] = useState(false);
+  const [tabBlocked, setTabBlocked] = useState(false);
+  const tabIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random()}`
+  );
+  const lockChannelRef = useRef<BroadcastChannel | null>(null);
+
+  const [nav, setNav] = useState<NavFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('studyhub_sidebar_width'));
+      if (saved >= 200 && saved <= 480) return saved;
+    } catch {
+      // ignore
+    }
+    return 240;
+  });
+
+  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.min(480, Math.max(200, startW + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      const finalW = Math.min(480, Math.max(200, startW + (ev.clientX - startX)));
+      setSidebarWidth(finalW);
+      try {
+        localStorage.setItem('studyhub_sidebar_width', String(finalW));
+      } catch {
+        // ignore
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const [expandedCats, setExpandedCats] = useState<Record<SpaceCategory, boolean>>({
+    class: true,
+    topic: true,
+    project: true,
+  });
+
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [geminiOpen, setGeminiOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newSpaceOpen, setNewSpaceOpen] = useState(false);
+  const [newSpaceCategory, setNewSpaceCategory] = useState<SpaceCategory>('class');
+  const [editingSpace, setEditingSpace] = useState<Space | null>(null);
+  const [parentForNewSpace, setParentForNewSpace] = useState<Space | null>(null);
+  const [expandedSpaces, setExpandedSpaces] = useState<Record<string, boolean>>({});
+  const [dragActive, setDragActive] = useState(false);
+
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [pendingGeminiImage, setPendingGeminiImage] = useState<{
+    dataUrl: string;
+    prompt: string;
+  } | null>(null);
+
+  const [driveSyncState, setDriveSyncState] = useState<'idle' | 'dirty' | 'syncing' | 'error'>('idle');
+  const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
+  const [serverDriveConnected, setServerDriveConnected] = useState(false);
+  const autoSyncTimerRef = useRef<number | null>(null);
+  const syncingRef = useRef(false);
+  const dirtyVersionRef = useRef(0);
+  const lastLocalChangeAtRef = useRef(0);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const syncStateRef = useRef(driveSyncState);
+  syncStateRef.current = driveSyncState;
+  const channelRef = useRef<BroadcastChannel | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const broadcastChange = () => {
+    try {
+      channelRef.current?.postMessage({ type: 'data-changed', at: Date.now() });
+    } catch {
+      // BroadcastChannel not supported
+    }
+  };
+
+  const hasDriveReady = () =>
+    !IS_DEMO_MODE &&
+    (Boolean(settingsRef.current.googleClientId.trim()) || isServerDriveConnected());
+
+  const runDriveSync = async (interactive = false) => {
+    if (syncingRef.current || !hasDriveReady()) return;
+    if (!interactive && !hasActiveDriveToken()) return;
+    syncingRef.current = true;
+    const versionAtStart = dirtyVersionRef.current;
+    setDriveSyncState('syncing');
+    setDriveSyncError(null);
+    try {
+      const current = settingsRef.current;
+      const allowCleanup = localStorage.getItem('studyhub_drive_restored') === 'true';
+      const { folderId } = await syncLibraryToDrive(
+        current.googleClientId,
+        current.driveFolderName || 'StudyHub',
+        undefined,
+        { allowCleanup }
+      );
+      localStorage.setItem('studyhub_drive_restored', 'true');
+      const next: AppSettings = {
+        ...current,
+        driveFolderId: folderId,
+        lastSyncedAt: Date.now(),
+      };
+      setSettings(next);
+      saveSettings(next);
+      if (dirtyVersionRef.current === versionAtStart) {
+        setDriveSyncState('idle');
+        syncStateRef.current = 'idle';
+      } else {
+        setDriveSyncState('dirty');
+        syncStateRef.current = 'dirty';
+        // More edits happened while syncing — schedule a follow-up push immediately!
+        if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = window.setTimeout(() => {
+          void runDriveSync(false);
+        }, 1200);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Drive sync failed.';
+      console.error('StudyHub Drive sync error:', err);
+      setDriveSyncError(msg);
+      setDriveSyncState('error');
+      syncStateRef.current = 'error';
+    } finally {
+      syncingRef.current = false;
+    }
+  };
+
+  const scheduleAutoSync = (delayMs = 8000) => {
+    dirtyVersionRef.current += 1;
+    lastLocalChangeAtRef.current = Date.now();
+    broadcastChange();
+    if (!hasDriveReady()) return;
+    setDriveSyncState('dirty');
+    syncStateRef.current = 'dirty';
+    if (!settingsRef.current.autoSync || !hasActiveDriveToken()) return;
+    if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      void runDriveSync(false);
+    }, delayMs);
+  };
+
+  useEffect(() => {
+    try {
+      const ch = new BroadcastChannel('studyhub_sync');
+      ch.onmessage = () => {
+        void reloadData();
+      };
+      channelRef.current = ch;
+    } catch {
+      // ignore if unsupported
+    }
+    return () => {
+      if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+      channelRef.current?.close();
+    };
+  }, []);
+
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current = newSpaceOpen || settingsOpen;
+
+  // Keep separate tabs / devices in sync:
+  // whenever you switch back to this tab with no unsynced local edits, pull latest from Drive.
+  useEffect(() => {
+    const pullOnFocus = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!isServerDriveConnected()) return;
+      if (modalOpenRef.current) return;
+      if (syncingRef.current || syncStateRef.current === 'dirty') return;
+      // Never pull right after a local edit/delete or right after a confirm() dialog closes
+      if (Date.now() - lastLocalChangeAtRef.current < 15000) return;
+      const versionAtStart = dirtyVersionRef.current;
+      try {
+        const res = await restoreLibraryFromDrive(
+          '',
+          settingsRef.current.driveFolderName || 'StudyHub',
+          undefined,
+          () => dirtyVersionRef.current !== versionAtStart || syncingRef.current
+        );
+        if (res.aborted) return;
+        localStorage.setItem('studyhub_drive_restored', 'true');
+        await reloadData();
+      } catch {
+        // silent background pull
+      }
+    };
+    window.addEventListener('focus', pullOnFocus);
+    document.addEventListener('visibilitychange', pullOnFocus);
+    return () => {
+      window.removeEventListener('focus', pullOnFocus);
+      document.removeEventListener('visibilitychange', pullOnFocus);
+    };
+  }, []);
+
+  const reloadData = async () => {
+    const [sp, it] = await Promise.all([
+      db.spaces.orderBy('createdAt').toArray(),
+      db.items.orderBy('updatedAt').reverse().toArray(),
+    ]);
+    setSpaces(sp);
+    setItems(it);
+  };
+
+  const hydrateFromDriveIfConnected = async () => {
+    if (IS_DEMO_MODE) {
+      await ensureSeedData();
+      await reloadData();
+      return;
+    }
+    const status = await checkServerDriveStatus();
+    setServerDriveConnected(status.connected);
+
+    const localItemCount = await db.items.count();
+    const alreadyRestored = localStorage.getItem('studyhub_drive_restored') === 'true';
+
+    // On a fresh browser / private tab / new device where permanent Drive OAuth is active,
+    // automatically pull your real library from Drive instead of seeding dummy notes!
+    if (status.connected && (!alreadyRestored || localItemCount === 0)) {
+      const versionAtStart = dirtyVersionRef.current;
+      try {
+        setDriveSyncState('syncing');
+      syncStateRef.current = 'syncing';
+        const res = await restoreLibraryFromDrive(
+          '',
+          settingsRef.current.driveFolderName || 'StudyHub',
+          undefined,
+          () => dirtyVersionRef.current !== versionAtStart
+        );
+        if (res.aborted) {
+          setDriveSyncState('dirty');
+          return;
+        }
+        localStorage.setItem('studyhub_drive_restored', 'true');
+        setDriveSyncState('idle');
+        await reloadData();
+        return;
+      } catch {
+        // No index.json yet in Drive or offline — fall through safely without wiping anything
+        setDriveSyncState('idle');
+      }
+    }
+
+    if (!status.connected && localItemCount === 0) {
+      await ensureSeedData();
+    }
+    await reloadData();
+  };
+
+  // Single-tab guard: prevent opening StudyHub in 2 tabs at once in the same browser
+  useEffect(() => {
+    if (IS_DEMO_MODE) return;
+    const myId = tabIdRef.current;
+    let ch: BroadcastChannel | null = null;
+    try {
+      ch = new BroadcastChannel('studyhub_tab_lock');
+      lockChannelRef.current = ch;
+
+      ch.onmessage = (e) => {
+        const msg = e.data;
+        if (!msg || msg.tabId === myId) return;
+        if (msg.type === 'who-is-open') {
+          ch?.postMessage({ type: 'i-am-open', tabId: myId });
+        } else if (msg.type === 'i-am-open') {
+          setTabBlocked(true);
+        } else if (msg.type === 'takeover') {
+          setTabBlocked(true);
+        }
+      };
+
+      // Ask if another tab is already running
+      ch.postMessage({ type: 'who-is-open', tabId: myId });
+    } catch {
+      // BroadcastChannel unsupported — allow normal use
+    }
+
+    return () => {
+      ch?.close();
+      lockChannelRef.current = null;
+    };
+  }, []);
+
+  const claimThisTab = () => {
+    setTabBlocked(false);
+    lockChannelRef.current?.postMessage({
+      type: 'takeover',
+      tabId: tabIdRef.current,
+    });
+  };
+
+  const checkAuth = async (): Promise<boolean> => {
+    if (IS_DEMO_MODE) {
+      setNeedsLogin(false);
+      setTotpRequired(false);
+      setAuthChecked(true);
+      return true;
+    }
+    try {
+      const headers: Record<string, string> = {};
+      const t = localStorage.getItem('studyhub_app_token');
+      if (t) headers['x-app-token'] = t;
+      const res = await fetch('/api/auth/check', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        const blocked = Boolean(data.required && !data.authenticated);
+        setTotpRequired(Boolean(data.totpRequired));
+        setNeedsLogin(blocked);
+        return !blocked;
+      }
+      setNeedsLogin(false);
+      return true;
+    } catch {
+      setNeedsLogin(false);
+      return true;
+    } finally {
+      setAuthChecked(true);
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      const authed = await checkAuth();
+      if (authed) {
+        await hydrateFromDriveIfConnected();
+      }
+      setReady(true);
+    })();
+  }, []);
+
+  // Ctrl+K global search shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+      if (e.key === 'Escape') {
+        setCreateMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const activeItem = useMemo(
+    () => items.find((i) => i.id === activeItemId) || null,
+    [items, activeItemId]
+  );
+
+  const activeSpace = useMemo(
+    () => spaces.find((s) => s.id === nav) || null,
+    [spaces, nav]
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (nav === 'pinned' && !item.pinned) return false;
+      if (nav === 'sketch' && item.spaceId !== SKETCH_SPACE_ID) return false;
+      if (nav !== 'all' && nav !== 'pinned' && nav !== 'sketch' && item.spaceId !== nav) return false;
+      if (typeFilter !== 'all' && item.type !== typeFilter) return false;
+      if (q) {
+        const hay = [
+          item.title,
+          item.content,
+          item.transcript || '',
+          item.fileName || '',
+          item.tags.join(' '),
+          item.annotations.map((a) => a.text).join(' '),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, nav, typeFilter, searchQuery]);
+
+  const updateSettings = (next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+
+  const createSpace = async (
+    name: string,
+    category: SpaceCategory,
+    color: string,
+    description: string,
+    parentId?: string
+  ) => {
+    const sp: Space = {
+      id: uid('space'),
+      name,
+      category,
+      color,
+      description,
+      ...(parentId ? { parentId } : {}),
+      createdAt: Date.now(),
+    };
+    await db.spaces.add(sp);
+    setSpaces((prev) => [...prev, sp]);
+    if (parentId) {
+      setExpandedSpaces((prev) => ({ ...prev, [parentId]: true }));
+    }
+    setNav(sp.id);
+    setActiveItemId(null);
+    scheduleAutoSync(800);
+  };
+
+  const updateSpace = (
+    id: string,
+    patch: { name: string; category: SpaceCategory; color: string; description: string }
+  ) => {
+    setSpaces((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    void db.spaces.update(id, patch);
+    scheduleAutoSync(800);
+  };
+
+  const deleteSpace = async (id: string) => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const target = spaces.find((s) => s.id === id);
+    const parentId = target?.parentId;
+    // Subsections move their items up to the parent section; main sections move items to Sketch.
+    const nextItemSpaceId = parentId || SKETCH_SPACE_ID;
+    const affectedItems = items.filter((i) => i.spaceId === id);
+    // Re-parent any child subsections up one level
+    const affectedChildren = spaces.filter((s) => s.parentId === id);
+
+    setItems((prev) =>
+      prev.map((i) => (i.spaceId === id ? { ...i, spaceId: nextItemSpaceId } : i))
+    );
+    setSpaces((prev) =>
+      prev
+        .filter((s) => s.id !== id)
+        .map((s) => (s.parentId === id ? { ...s, parentId } : s))
+    );
+    if (nav === id) setNav(parentId || 'all');
+
+    await Promise.all([
+      db.spaces.delete(id),
+      ...affectedItems.map((i) => db.items.update(i.id, { spaceId: nextItemSpaceId })),
+      ...affectedChildren.map((c) => db.spaces.update(c.id, { parentId })),
+    ]);
+    scheduleAutoSync(800);
+  };
+
+  // Helper: collect all descendant space IDs (for accurate counts)
+  const getDescendantIds = (rootId: string): string[] => {
+    const result: string[] = [];
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const curr = stack.pop()!;
+      for (const s of spaces) {
+        if (s.parentId === curr && !result.includes(s.id)) {
+          result.push(s.id);
+          stack.push(s.id);
+        }
+      }
+    }
+    return result;
+  };
+
+  const getSpaceItemCount = (spaceId: string): number => {
+    const ids = new Set([spaceId, ...getDescendantIds(spaceId)]);
+    return items.filter((i) => ids.has(i.spaceId)).length;
+  };
+
+  const getBreadcrumbs = (space: Space | null): Space[] => {
+    const trail: Space[] = [];
+    let curr = space;
+    const seen = new Set<string>();
+    while (curr && !seen.has(curr.id)) {
+      seen.add(curr.id);
+      trail.unshift(curr);
+      curr = curr.parentId ? spaces.find((s) => s.id === curr!.parentId) || null : null;
+    }
+    return trail;
+  };
+
+  // Flatten spaces with depth for indented dropdowns
+  const flattenSpaces = (parentId?: string, depth = 0): { space: Space; depth: number }[] => {
+    const out: { space: Space; depth: number }[] = [];
+    const children = spaces.filter((s) => (s.parentId || undefined) === parentId);
+    for (const child of children) {
+      out.push({ space: child, depth });
+      out.push(...flattenSpaces(child.id, depth + 1));
+    }
+    return out;
+  };
+
+  const createItem = async (type: ItemType, initialPatch: Partial<StudyItem> = {}) => {
+    const targetSpaceId =
+      nav === 'sketch'
+        ? SKETCH_SPACE_ID
+        : activeSpace?.id || SKETCH_SPACE_ID;
+    const now = Date.now();
+    const item: StudyItem = {
+      id: uid('item'),
+      spaceId: targetSpaceId,
+      type,
+      title: initialPatch.title || `Untitled ${ITEM_TYPE_LABELS[type]}`,
+      content: initialPatch.content || '',
+      tags: initialPatch.tags || [],
+      pinned: false,
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+      ...initialPatch,
+    };
+    await db.items.add(item);
+    setItems((prev) => [item, ...prev]);
+    setActiveItemId(item.id);
+    setCreateMenuOpen(false);
+    scheduleAutoSync();
+    return item;
+  };
+
+  const updateItem = (id: string, patch: Partial<StudyItem>) => {
+    const nextPatch = { ...patch, updatedAt: Date.now() };
+    // Update React state synchronously so controlled inputs (e.g. NoteEditor textarea)
+    // never lose cursor position waiting on IndexedDB.
+    setItems((prev) =>
+      prev
+        .map((it) => (it.id === id ? { ...it, ...nextPatch } : it))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    );
+    void db.items.update(id, nextPatch);
+    scheduleAutoSync();
+  };
+
+  const deleteItem = async (id: string) => {
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    // Block background focus-pull before confirm() steals & restores window focus
+    lastLocalChangeAtRef.current = Date.now();
+    if (!confirm(`Delete "${target.title}"?`)) return;
+    lastLocalChangeAtRef.current = Date.now();
+    if (target.blobKey) {
+      await db.files.delete(target.blobKey);
+    }
+    await db.items.delete(id);
+    setItems((prev) => prev.filter((i) => i.id !== id));
+    if (activeItemId === id) setActiveItemId(null);
+    // Push deletions quickly so Drive notes/, files/, and index.json stay in sync immediately
+    scheduleAutoSync(800);
+  };
+
+  const handleDropFiles = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      const lower = file.name.toLowerCase();
+      let type: ItemType = 'link';
+      let mimeType = file.type;
+
+      if (file.type === 'application/pdf' || lower.endsWith('.pdf')) {
+        type = 'pdf';
+        if (!mimeType) mimeType = 'application/pdf';
+      } else if (
+        file.type.startsWith('audio/') ||
+        file.type === 'application/ogg' ||
+        /\.(mp3|wav|ogg|opus|oga|m4a|aac|flac|wma|webm)$/i.test(lower)
+      ) {
+        type = 'audio';
+        if (!mimeType || !mimeType.startsWith('audio/')) {
+          mimeType =
+            lower.endsWith('.ogg') || lower.endsWith('.opus') || lower.endsWith('.oga')
+              ? 'audio/ogg'
+              : lower.endsWith('.mp3')
+              ? 'audio/mpeg'
+              : lower.endsWith('.m4a')
+              ? 'audio/mp4'
+              : lower.endsWith('.wav')
+              ? 'audio/wav'
+              : lower.endsWith('.flac')
+              ? 'audio/flac'
+              : lower.endsWith('.aac')
+              ? 'audio/aac'
+              : 'audio/webm';
+        }
+      } else if (
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|gif|webp|bmp|svg|heic)$/i.test(lower)
+      ) {
+        type = 'image';
+      } else if (lower.endsWith('.md') || lower.endsWith('.txt')) {
+        const text = await file.text();
+        await createItem('note', { title: file.name.replace(/\.(md|txt)$/i, ''), content: text });
+        continue;
+      }
+
+      const key = uid('file');
+      await db.files.put({
+        id: key,
+        blob: mimeType && mimeType !== file.type ? new Blob([file], { type: mimeType }) : file,
+        name: file.name,
+        mimeType: mimeType || 'application/octet-stream',
+        updatedAt: Date.now(),
+      });
+      await createItem(type, {
+        title: file.name.replace(/\.[^.]+$/, ''),
+        blobKey: key,
+        fileName: file.name,
+        mimeType: mimeType || 'application/octet-stream',
+      });
+    }
+  };
+
+  const handleWikiLink = (title: string) => {
+    const found = items.find(
+      (i) => i.title.toLowerCase() === title.trim().toLowerCase()
+    );
+    if (found) {
+      setActiveItemId(found.id);
+    } else {
+      createItem('note', { title: title.trim(), content: `# ${title.trim()}\n\n` });
+    }
+  };
+
+  const handleSendImageToGemini = (dataUrl: string, prompt: string) => {
+    setPendingGeminiImage({ dataUrl, prompt });
+    setGeminiOpen(true);
+  };
+
+  const spaceById = (id: string) =>
+    id === SKETCH_SPACE_ID
+      ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
+      : spaces.find((s) => s.id === id);
+
+  if (!ready || !authChecked) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-surface text-slate-400 text-sm">
+        Loading StudyHub…
+      </div>
+    );
+  }
+
+  if (tabBlocked) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-surface p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-surface-border bg-surface-raised p-7 shadow-2xl text-center space-y-4">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-white flex items-center justify-center shadow-lg">
+            <Layers className="w-8 h-8 text-black" strokeWidth={2.1} />
+          </div>
+          <h1 className="text-base font-bold text-slate-100">
+            StudyHub is already open in another tab
+          </h1>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            To keep your notes and Google Drive sync conflict-free, StudyHub only runs in one tab
+            at a time. Please switch to the other tab, or take over here.
+          </p>
+          <button
+            type="button"
+            onClick={claimThisTab}
+            className="w-full py-2.5 rounded-lg text-sm font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+          >
+            Use This Tab Instead
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsLogin) {
+    return (
+      <LoginGate
+        totpRequired={totpRequired}
+        onSuccess={() => {
+          setNeedsLogin(false);
+          void hydrateFromDriveIfConnected();
+        }}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="h-screen w-screen flex flex-col bg-surface text-slate-100 overflow-hidden"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false);
+      }}
+      onDrop={handleDropFiles}
+    >
+      {/* Top command bar */}
+      <header className="h-14 shrink-0 border-b border-surface-border bg-surface-raised px-4 flex items-center justify-between gap-3 z-20">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              setNav('all');
+              setActiveItemId(null);
+            }}
+            className="flex items-center gap-2 shrink-0 group"
+          >
+            <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center shadow-sm shrink-0">
+              <Layers className="w-[22px] h-[22px] text-black" strokeWidth={2.1} />
+            </div>
+            <div className="hidden sm:flex flex-col justify-between h-8 text-left">
+              <span className="text-[15px] font-semibold tracking-tight text-slate-100 leading-none pt-0.5">
+                StudyHub
+              </span>
+              <span className="text-[11px] text-neutral-400 leading-none tracking-tight pb-0.5">
+                your single source of truth
+              </span>
+            </div>
+          </button>
+
+          {/* Search */}
+          <div className="relative flex-1 min-w-[260px] max-w-lg ml-2">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (activeItemId) setActiveItemId(null);
+              }}
+              placeholder="Search notes, formulas, PDFs… (Ctrl+K)"
+              className="w-full rounded-lg bg-surface border border-surface-border pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Quick create dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setCreateMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New
+            </button>
+            {createMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setCreateMenuOpen(false)}
+                />
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-surface-border bg-surface-raised shadow-2xl p-1.5 z-40">
+                  {(
+                    [
+                      ['note', 'Note / LaTeX'],
+                      ['canvas', 'Handwriting Canvas'],
+                      ['pdf', 'PDF Document'],
+                      ['audio', 'Audio / Recording'],
+                      ['youtube', 'YouTube Lecture'],
+                      ['link', 'Web Link'],
+                      ['image', 'Photo / Whiteboard'],
+                    ] as [ItemType, string][]
+                  ).map(([t, label]) => {
+                    const Icon = TYPE_ICONS[t];
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => createItem(t)}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-surface-hover text-left"
+                      >
+                        <Icon className="w-3.5 h-3.5 text-indigo-400" />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
+          {IS_DEMO_MODE ? (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 border border-amber-500/35 text-amber-200 hover:bg-amber-500/25 transition"
+              title="Isolated demo sandbox — click to reset demo or add your own Gemini key"
+            >
+              Demo Mode
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (!hasDriveReady()) {
+                  setSettingsOpen(true);
+                } else {
+                  void runDriveSync(true);
+                }
+              }}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-surface border border-surface-border text-slate-300 hover:text-white hover:border-slate-600"
+              title={
+                driveSyncState === 'error' && driveSyncError
+                  ? `Sync error: ${driveSyncError}`
+                  : settings.lastSyncedAt
+                  ? `Last synced: ${new Date(settings.lastSyncedAt).toLocaleString()} — click to sync now`
+                  : serverDriveConnected
+                  ? 'Permanent Drive connected — click to sync now'
+                  : 'Click to set up or sync Google Drive'
+              }
+            >
+              {driveSyncState === 'syncing' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+              ) : (
+                <Cloud
+                  className={`w-3.5 h-3.5 ${
+                    driveSyncState === 'dirty'
+                      ? 'text-amber-400'
+                      : driveSyncState === 'error'
+                      ? 'text-rose-400'
+                      : serverDriveConnected || settings.lastSyncedAt
+                      ? 'text-emerald-400'
+                      : 'text-slate-500'
+                  }`}
+                />
+              )}
+              {driveSyncState === 'syncing'
+                ? 'Syncing…'
+                : driveSyncState === 'dirty'
+                ? hasActiveDriveToken()
+                  ? 'Unsynced'
+                  : 'Sync Drive'
+                : driveSyncState === 'error'
+                ? 'Retry Sync'
+                : serverDriveConnected || settings.lastSyncedAt
+                ? 'Drive Synced'
+                : 'Drive Setup'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover"
+            title="Settings"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setGeminiOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+              geminiOpen
+                ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
+                : 'bg-surface border-surface-border text-slate-200 hover:border-indigo-500/40'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+            Gemini
+          </button>
+        </div>
+      </header>
+
+      {/* Main 3-column body */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Organizer Sidebar */}
+        <aside
+          className="shrink-0 bg-surface-raised/60 flex flex-col min-h-0"
+          style={{ width: `${sidebarWidth}px` }}
+        >
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-5">
+          {/* Primary views */}
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setNav('all');
+                setActiveItemId(null);
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                nav === 'all'
+                  ? 'bg-indigo-500/20 text-indigo-200'
+                  : 'text-slate-300 hover:bg-surface-hover'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                All Items
+              </span>
+              <span className="text-[11px] text-slate-500">{items.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNav('pinned');
+                setActiveItemId(null);
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                nav === 'pinned'
+                  ? 'bg-indigo-500/20 text-indigo-200'
+                  : 'text-slate-300 hover:bg-surface-hover'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Pin className="w-3.5 h-3.5 text-amber-400" />
+                Pinned
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {items.filter((i) => i.pinned).length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNav('sketch');
+                setActiveItemId(null);
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                nav === 'sketch'
+                  ? 'bg-indigo-500/20 text-indigo-200'
+                  : 'text-slate-300 hover:bg-surface-hover'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <NotebookPen className="w-3.5 h-3.5 text-slate-400" />
+                Sketch
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {items.filter((i) => i.spaceId === SKETCH_SPACE_ID).length}
+              </span>
+            </button>
+          </div>
+
+          {/* Spaces: Classes, Topics, Projects */}
+          <div className="space-y-3">
+            {(['class', 'topic', 'project'] as SpaceCategory[]).map((cat) => {
+              const meta = SPACE_CATEGORY_META[cat];
+              const CatIcon = CATEGORY_ICONS[cat];
+              const catSpaces = spaces.filter((s) => s.category === cat && !s.parentId);
+              const expanded = expandedCats[cat];
+
+              const renderSpaceNode = (sp: Space, depth = 0): React.ReactNode => {
+                const children = spaces.filter((c) => c.parentId === sp.id);
+                const count = getSpaceItemCount(sp.id);
+                const active = nav === sp.id;
+                const isExpanded = expandedSpaces[sp.id] ?? true;
+
+                return (
+                  <div key={sp.id}>
+                    <div
+                      className={`group w-full flex items-center justify-between pr-2 py-1 rounded-lg text-xs transition ${
+                        active
+                          ? 'bg-surface-hover text-white font-medium'
+                          : 'text-slate-300 hover:bg-surface-hover/60'
+                      }`}
+                      style={{ paddingLeft: `${8 + depth * 12}px` }}
+                    >
+                      <div className="flex items-center gap-1 min-w-0 flex-1">
+                        {children.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedSpaces((prev) => ({
+                                ...prev,
+                                [sp.id]: !isExpanded,
+                              }));
+                            }}
+                            className="p-0.5 text-slate-500 hover:text-slate-200 shrink-0"
+                            title={isExpanded ? 'Collapse' : 'Expand'}
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="w-3 h-3" />
+                            ) : (
+                              <ChevronRight className="w-3 h-3" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="w-4 shrink-0" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNav(sp.id);
+                            setActiveItemId(null);
+                          }}
+                          title={sp.name}
+                          className="flex-1 flex items-center gap-2 truncate text-left py-0.5"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: sp.color }}
+                          />
+                          <span className="truncate">{sp.name}</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingSpace(null);
+                          setParentForNewSpace(sp);
+                          setNewSpaceOpen(true);
+                        }}
+                        className="hidden group-hover:inline-flex p-1 rounded text-slate-500 hover:text-indigo-300 transition shrink-0"
+                        title={`Add subsection inside ${sp.name}`}
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setParentForNewSpace(null);
+                          setEditingSpace(sp);
+                          setNewSpaceOpen(true);
+                        }}
+                        className="hidden group-hover:inline-flex p-1 rounded text-slate-500 hover:text-slate-200 transition shrink-0"
+                        title={`Edit ${sp.name}`}
+                      >
+                        <PenLine className="w-3 h-3" />
+                      </button>
+                      <span className="text-[11px] text-slate-500 ml-1">{count}</span>
+                    </div>
+
+                    {children.length > 0 && isExpanded && (
+                      <div className="space-y-0.5 mt-0.5">
+                        {children.map((child) => renderSpaceNode(child, depth + 1))}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+              return (
+                <div key={cat} className="space-y-1">
+                  <div className="flex items-center justify-between px-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedCats((prev) => ({ ...prev, [cat]: !prev[cat] }))
+                      }
+                      className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200"
+                    >
+                      {expanded ? (
+                        <ChevronDown className="w-3 h-3" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3" />
+                      )}
+                      <CatIcon className="w-3 h-3" />
+                      {meta.plural}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSpace(null);
+                        setParentForNewSpace(null);
+                        setNewSpaceCategory(cat);
+                        setNewSpaceOpen(true);
+                      }}
+                      className="p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-surface-hover"
+                      title={`New ${meta.label}`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {expanded && (
+                    <div className="space-y-0.5">
+                      {catSpaces.map((sp) => renderSpaceNode(sp, 0))}
+                      {catSpaces.length === 0 && (
+                        <p className="text-[11px] text-slate-600 px-2.5 py-1 italic">
+                          None yet
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          </div>
+
+          <footer className="shrink-0 px-3 py-2.5 border-t border-surface-border/60 text-[11.5px] leading-snug text-neutral-500 text-center">
+            <p>Built by Antigravity, powered by Gemini</p>
+            <p>Orchestrated by Rob Oliveira</p>
+          </footer>
+        </aside>
+
+        {/* Drag handle to resize sidebar */}
+        <div
+          onPointerDown={startSidebarResize}
+          className="w-1 shrink-0 bg-surface-border hover:bg-neutral-500 active:bg-indigo-500 cursor-col-resize transition-colors"
+          title="Drag to resize sidebar"
+        />
+
+        {/* Center Workspace */}
+        <main className="flex-1 min-w-0 flex flex-col bg-surface overflow-hidden relative">
+          {/* Drag-and-drop overlay */}
+          {dragActive && (
+            <div className="absolute inset-0 z-40 bg-indigo-500/15 backdrop-blur-sm border-2 border-dashed border-indigo-400 flex flex-col items-center justify-center pointer-events-none">
+              <Upload className="w-10 h-10 text-indigo-300 mb-2" />
+              <p className="text-sm font-semibold text-indigo-100">
+                Drop PDF, audio, image, or Markdown to add to{' '}
+                {activeSpace ? activeSpace.name : 'StudyHub'}
+              </p>
+            </div>
+          )}
+
+          {activeItem ? (
+            /* Active item view */
+            <div className="flex flex-col h-full min-h-0">
+              <div className="px-4 py-2.5 border-b border-surface-border bg-surface-raised/50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveItemId(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover shrink-0"
+                    title="Back to space"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 ${
+                      TYPE_COLORS[activeItem.type]
+                    }`}
+                  >
+                    {React.createElement(TYPE_ICONS[activeItem.type], {
+                      className: 'w-3 h-3',
+                    })}
+                    {ITEM_TYPE_LABELS[activeItem.type]}
+                  </span>
+                  <input
+                    type="text"
+                    value={activeItem.title}
+                    onChange={(e) => updateItem(activeItem.id, { title: e.target.value })}
+                    className="flex-1 min-w-[140px] bg-transparent text-sm font-semibold text-slate-100 focus:outline-none border-b border-transparent focus:border-indigo-500 px-1"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <select
+                    value={activeItem.spaceId}
+                    onChange={(e) => updateItem(activeItem.id, { spaceId: e.target.value })}
+                    className="rounded-md bg-surface border border-surface-border px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+                    title="Move to Space"
+                  >
+                    <option value={SKETCH_SPACE_ID}>Sketch (Unassigned)</option>
+                    {flattenSpaces().map(({ space: s, depth }) => (
+                      <option key={s.id} value={s.id}>
+                        {depth > 0 ? `${'  '.repeat(depth)}↳ ` : ''}
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateItem(activeItem.id, { pinned: !activeItem.pinned })
+                    }
+                    className={`p-1.5 rounded-lg border transition ${
+                      activeItem.pinned
+                        ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                        : 'bg-surface border-surface-border text-slate-400 hover:text-white'
+                    }`}
+                    title={activeItem.pinned ? 'Unpin' : 'Pin'}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => deleteItem(activeItem.id)}
+                    className="p-1.5 rounded-lg bg-surface border border-surface-border text-slate-400 hover:text-rose-400 hover:border-rose-500/40"
+                    title="Delete"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Body editor/viewer */}
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {activeItem.type === 'note' ? (
+                  <NoteEditor
+                    title={activeItem.title}
+                    spaceName={spaceById(activeItem.spaceId)?.name}
+                    value={activeItem.content}
+                    onChange={(next) => updateItem(activeItem.id, { content: next })}
+                    onWikiLinkClick={handleWikiLink}
+                  />
+                ) : activeItem.type === 'canvas' ? (
+                  <CanvasEditor
+                    initialDataUrl={activeItem.content || undefined}
+                    onSaveDataUrl={(url) => updateItem(activeItem.id, { content: url })}
+                    onSendToGemini={handleSendImageToGemini}
+                  />
+                ) : (
+                  <MediaViewer
+                    item={activeItem}
+                    settings={settings}
+                    onUpdate={(patch) => updateItem(activeItem.id, patch)}
+                    onAskGeminiImage={handleSendImageToGemini}
+                  />
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Space / Library browser */
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5">
+              {/* Header */}
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  {activeSpace && getBreadcrumbs(activeSpace).length > 1 && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      {getBreadcrumbs(activeSpace).map((bc, idx, arr) => (
+                        <React.Fragment key={bc.id}>
+                          <button
+                            type="button"
+                            onClick={() => setNav(bc.id)}
+                            className={
+                              idx === arr.length - 1
+                                ? 'text-slate-200 font-medium'
+                                : 'hover:text-indigo-300 transition'
+                            }
+                          >
+                            {bc.name}
+                          </button>
+                          {idx < arr.length - 1 && <span className="text-slate-600">›</span>}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2.5">
+                    {activeSpace && (
+                      <span
+                        className="w-3 h-3 rounded-full"
+                        style={{ backgroundColor: activeSpace.color }}
+                      />
+                    )}
+                    <h1 className="text-xl font-bold text-slate-100">
+                      {nav === 'pinned'
+                        ? 'Pinned Items'
+                        : nav === 'sketch'
+                        ? 'Sketch'
+                        : activeSpace
+                        ? activeSpace.name
+                        : 'All Study Materials'}
+                    </h1>
+                    {activeSpace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setParentForNewSpace(null);
+                          setEditingSpace(activeSpace);
+                          setNewSpaceOpen(true);
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition"
+                        title="Edit section title & description"
+                      >
+                        <PenLine className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {(nav === 'sketch' || activeSpace?.description) && (
+                    <p className="text-xs text-slate-400 mt-1">
+                      {nav === 'sketch'
+                        ? 'Quick notes, canvases, links, and files not assigned to any Class, Topic, or Project.'
+                        : activeSpace?.description}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {activeSpace && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSpace(null);
+                        setParentForNewSpace(activeSpace);
+                        setNewSpaceOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-raised border border-surface-border text-slate-200 hover:border-indigo-500/50 hover:text-indigo-200 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Subsection
+                    </button>
+                  )}
+                  <div className="inline-flex rounded-lg bg-surface-raised p-0.5 border border-surface-border">
+                    <button
+                      type="button"
+                      onClick={() => setLayout('grid')}
+                      className={`p-1.5 rounded-md ${
+                        layout === 'grid' ? 'bg-indigo-500 text-white' : 'text-slate-400'
+                      }`}
+                      title="Grid view"
+                    >
+                      <Grid2x2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLayout('list')}
+                      className={`p-1.5 rounded-md ${
+                        layout === 'list' ? 'bg-indigo-500 text-white' : 'text-slate-400'
+                      }`}
+                      title="List view"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Subsections inside active Space */}
+              {activeSpace &&
+                spaces.filter((s) => s.parentId === activeSpace.id).length > 0 && (
+                  <div className="space-y-2">
+                    <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Subsections
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {spaces
+                        .filter((s) => s.parentId === activeSpace.id)
+                        .map((sub) => (
+                          <div
+                            key={sub.id}
+                            className="group flex items-center justify-between rounded-xl border border-surface-border bg-surface-raised hover:border-indigo-500/50 hover:bg-surface-hover/70 px-3.5 py-2.5 transition"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setNav(sub.id)}
+                              className="flex-1 flex items-center gap-2.5 min-w-0 text-left"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: sub.color }}
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-100 truncate">
+                                  {sub.name}
+                                </p>
+                                {sub.description && (
+                                  <p className="text-[11px] text-slate-400 truncate">
+                                    {sub.description}
+                                  </p>
+                                )}
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-1 ml-2 shrink-0">
+                              <span className="text-[11px] text-slate-500">
+                                {getSpaceItemCount(sub.id)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setParentForNewSpace(null);
+                                  setEditingSpace(sub);
+                                  setNewSpaceOpen(true);
+                                }}
+                                className="opacity-0 group-hover:opacity-100 p-1 rounded text-slate-500 hover:text-slate-200 transition"
+                                title={`Edit ${sub.name}`}
+                              >
+                                <PenLine className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+              {/* Type filter pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  ['all', 'note', 'canvas', 'pdf', 'audio', 'youtube', 'link', 'image'] as const
+                ).map((t) => {
+                  const active = typeFilter === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTypeFilter(t)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium transition border ${
+                        active
+                          ? 'bg-indigo-500 border-indigo-500 text-white'
+                          : 'bg-surface-raised border-surface-border text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {t === 'all' ? 'All Types' : ITEM_TYPE_LABELS[t]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Items grid / list */}
+              {filteredItems.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-surface-border p-12 text-center space-y-3">
+                  <p className="text-sm text-slate-300 font-medium">
+                    No study items match this view yet.
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Click <strong>+ New</strong> above or drag & drop a PDF, audio, or photo onto
+                    this window.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => createItem('note')}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white"
+                    >
+                      + New Note / LaTeX
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => createItem('canvas')}
+                      className="px-3 py-1.5 rounded-lg text-xs bg-surface-raised border border-surface-border text-slate-200 hover:border-indigo-500/40"
+                    >
+                      + New Canvas
+                    </button>
+                  </div>
+                </div>
+              ) : layout === 'grid' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredItems.map((item) => {
+                    const Icon = TYPE_ICONS[item.type];
+                    const sp = spaceById(item.spaceId);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveItemId(item.id)}
+                        className="group text-left rounded-xl border border-surface-border bg-surface-raised hover:border-indigo-500/50 hover:bg-surface-hover/70 p-4 transition flex flex-col gap-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                              TYPE_COLORS[item.type]
+                            }`}
+                          >
+                            <Icon className="w-3 h-3" />
+                            {ITEM_TYPE_LABELS[item.type]}
+                          </span>
+                          {item.pinned && <Pin className="w-3.5 h-3.5 text-amber-400" />}
+                        </div>
+
+                        <h3 className="text-sm font-semibold text-slate-100 line-clamp-2 group-hover:text-indigo-200 transition">
+                          {item.title}
+                        </h3>
+
+                        {item.type === 'note' && item.content && (
+                          <p className="text-xs text-slate-400 line-clamp-2">
+                            {item.content.replace(/[#*`$>]/g, '').trim()}
+                          </p>
+                        )}
+                        {item.type === 'canvas' && item.content && (
+                          <div className="h-20 rounded-lg bg-[#0c0c0c] border border-surface-border overflow-hidden flex items-center justify-center">
+                            <img
+                              src={item.content}
+                              alt={item.title}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          </div>
+                        )}
+
+                        <div className="mt-auto pt-1 flex items-center justify-between text-[11px] text-slate-500">
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            {sp && (
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: sp.color }}
+                              />
+                            )}
+                            <span className="truncate">{sp?.name || 'General'}</span>
+                          </span>
+                          <span>{new Date(item.updatedAt).toLocaleDateString()}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-surface-border bg-surface-raised overflow-hidden divide-y divide-surface-border">
+                  {filteredItems.map((item) => {
+                    const Icon = TYPE_ICONS[item.type];
+                    const sp = spaceById(item.spaceId);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveItemId(item.id)}
+                        className="w-full px-4 py-3 flex items-center justify-between gap-4 hover:bg-surface-hover text-left transition"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`p-1.5 rounded-lg border shrink-0 ${
+                              TYPE_COLORS[item.type]
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="text-sm font-medium text-slate-100 truncate">
+                            {item.title}
+                          </span>
+                          {item.pinned && (
+                            <Pin className="w-3 h-3 text-amber-400 shrink-0" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-slate-500 shrink-0">
+                          <span className="hidden sm:inline-flex items-center gap-1.5">
+                            {sp && (
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: sp.color }}
+                              />
+                            )}
+                            {sp?.name}
+                          </span>
+                          <span>{new Date(item.updatedAt).toLocaleDateString()}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+
+        {/* Right Gemini Drawer */}
+        <GeminiDrawer
+          open={geminiOpen}
+          onClose={() => setGeminiOpen(false)}
+          activeItem={activeItem}
+          allItems={items}
+          settings={settings}
+          pendingImage={pendingGeminiImage}
+          onConsumePendingImage={() => setPendingGeminiImage(null)}
+          onInsertIntoActiveNote={(text) => {
+            if (activeItem && activeItem.type === 'note') {
+              updateItem(activeItem.id, { content: activeItem.content + text });
+            }
+          }}
+          onSaveToTranscript={(text) => {
+            if (activeItem && activeItem.type === 'audio') {
+              updateItem(activeItem.id, { transcript: text.trim() });
+            }
+          }}
+          onCreateNoteFromReply={(text) => {
+            const targetSpaceId =
+              activeItem?.spaceId || (nav === 'sketch' ? SKETCH_SPACE_ID : activeSpace?.id || SKETCH_SPACE_ID);
+            const noteTitle = activeItem
+              ? `${activeItem.title} — Transcript`
+              : 'Gemini Note';
+            const backlink = activeItem ? `Source: [[${activeItem.title}]]\n\n` : '';
+            void createItem('note', {
+              spaceId: targetSpaceId,
+              title: noteTitle,
+              content: `${backlink}${text.trim()}\n`,
+            });
+          }}
+        />
+      </div>
+
+      {/* Modals */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        onSaveSettings={updateSettings}
+        onDataImported={reloadData}
+      />
+
+      <NewSpaceModal
+        open={newSpaceOpen}
+        defaultCategory={newSpaceCategory}
+        editingSpace={editingSpace}
+        parentSpace={parentForNewSpace}
+        onClose={() => {
+          lastLocalChangeAtRef.current = Date.now();
+          setNewSpaceOpen(false);
+          setEditingSpace(null);
+          setParentForNewSpace(null);
+        }}
+        onCreate={createSpace}
+        onUpdate={updateSpace}
+        onDelete={deleteSpace}
+      />
+    </div>
+  );
+}

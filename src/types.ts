@@ -1,0 +1,110 @@
+export type SpaceCategory = 'class' | 'topic' | 'project';
+
+export interface Space {
+  id: string;
+  name: string;
+  category: SpaceCategory;
+  color: string;
+  description?: string;
+  /** Optional parent space ID for nested subsections/subtopics */
+  parentId?: string;
+  createdAt: number;
+}
+
+export type ItemType = 'note' | 'canvas' | 'pdf' | 'audio' | 'youtube' | 'link' | 'image';
+
+export interface Annotation {
+  id: string;
+  text: string;
+  createdAt: number;
+  /** Optional timestamp in seconds (for audio / YouTube) */
+  timestamp?: number;
+  /** Optional page number (for PDFs) */
+  page?: number;
+}
+
+export interface StudyItem {
+  id: string;
+  spaceId: string;
+  type: ItemType;
+  title: string;
+  /** Markdown + LaTeX body for notes, or companion notes for media */
+  content: string;
+  tags: string[];
+  pinned: boolean;
+  /** External URL for YouTube or web links */
+  url?: string;
+  /** Data URL or Blob metadata for PDFs, audio, images, or canvas snapshots */
+  fileName?: string;
+  mimeType?: string;
+  /** Stored inline for small items (canvas PNG, small images) or referenced via `files` table */
+  blobKey?: string;
+  /** Audio/transcript text for Gemini search */
+  transcript?: string;
+  annotations: Annotation[];
+  createdAt: number;
+  updatedAt: number;
+  /** Optional Google Drive file ID once synced (binary file or canvas PNG) */
+  driveFileId?: string;
+  /** Last updatedAt timestamp synced to Drive for canvas PNGs */
+  canvasSyncedAt?: number;
+  /** Optional Google Drive file ID for human-readable .md mirror in notes/ */
+  noteDriveFileId?: string;
+}
+
+export interface StoredFile {
+  id: string;
+  blob: Blob;
+  name: string;
+  mimeType: string;
+  updatedAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  sources?: { title: string; url: string }[];
+  createdAt: number;
+}
+
+export type GeminiMode = 'item' | 'library' | 'web';
+
+export interface AppSettings {
+  geminiApiKey: string;
+  geminiModel: string;
+  googleClientId: string;
+  driveFolderId: string;
+  driveFolderName: string;
+  lastSyncedAt: number | null;
+  autoSync: boolean;
+}
+
+export const SPACE_CATEGORY_META: Record<
+  SpaceCategory,
+  { label: string; plural: string; accent: string }
+> = {
+  class: { label: 'Class', plural: 'Classes', accent: '#6366f1' },
+  topic: { label: 'Topic', plural: 'Topics', accent: '#10b981' },
+  project: { label: 'Project', plural: 'Projects', accent: '#f59e0b' },
+};
+
+export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
+  note: 'Note',
+  canvas: 'Canvas',
+  pdf: 'PDF',
+  audio: 'Audio',
+  youtube: 'YouTube',
+  link: 'Link',
+  image: 'Image',
+};
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  geminiApiKey: '',
+  geminiModel: 'gemini-3.5-flash-lite',
+  googleClientId: '',
+  driveFolderId: '',
+  driveFolderName: 'StudyHub',
+  lastSyncedAt: null,
+  autoSync: true,
+};

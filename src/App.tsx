@@ -155,6 +155,14 @@ export default function App() {
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [geminiOpen, setGeminiOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(() => {
+    if (!IS_DEMO_MODE) return true;
+    try {
+      return sessionStorage.getItem('studyhub_demo_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   const [newSpaceCategory, setNewSpaceCategory] = useState<SpaceCategory>('class');
   const [editingSpace, setEditingSpace] = useState<Space | null>(null);
@@ -974,6 +982,42 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Dismissible welcome banner (only in /demo sandbox) */}
+      {IS_DEMO_MODE && !demoBannerDismissed && !settings.geminiApiKey.trim() && (
+        <div className="shrink-0 bg-surface-raised border-b border-surface-border px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-300">
+          <p className="flex flex-wrap items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>
+              <strong className="text-neutral-100">Demo Mode:</strong> Running locally in your
+              browser with simulated AI replies. Want to try live chat, OCR &amp; audio
+              transcription?
+            </span>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 font-medium"
+            >
+              Add your own Gemini API key
+            </button>
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setDemoBannerDismissed(true);
+              try {
+                sessionStorage.setItem('studyhub_demo_banner_dismissed', 'true');
+              } catch {
+                // ignore
+              }
+            }}
+            className="text-neutral-500 hover:text-neutral-200 px-1.5 py-0.5 rounded hover:bg-surface-hover transition"
+            title="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Main 3-column body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">

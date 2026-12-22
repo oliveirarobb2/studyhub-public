@@ -990,15 +990,24 @@ export default function App() {
             <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>
               <strong className="text-neutral-100">Demo Mode:</strong> Running locally in your
-              browser with simulated AI replies. Want to try live chat, OCR &amp; audio
-              transcription?
+              browser with simulated AI replies. Try live chat, OCR &amp; audio transcription by
+              adding your own key, or deploy your own copy with{' '}
+              <a
+                href="https://github.com/oliveirarobb2/studyhub-public"
+                target="_blank"
+                rel="noreferrer"
+                className="text-neutral-200 hover:text-white underline underline-offset-2"
+              >
+                Google Drive sync
+              </a>
+              .
             </span>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 font-medium"
             >
-              Add your own Gemini API key
+              Add Gemini API key
             </button>
           </p>
           <button

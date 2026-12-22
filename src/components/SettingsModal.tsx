@@ -169,6 +169,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <p className="text-xs text-slate-400 leading-relaxed">
                 This demo runs <strong>100% inside your browser</strong> using an isolated local
                 database. It has zero connection to any server, Google Drive, or private data.
+                Want full <strong>Google Drive sync</strong>, password &amp; 2FA? Visit the{' '}
+                <a
+                  href="https://github.com/oliveirarobb2/studyhub-public"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-indigo-300 underline underline-offset-2 hover:text-indigo-200"
+                >
+                  GitHub repository
+                </a>{' '}
+                for step-by-step instructions to build and deploy your own free copy.
               </p>
               <button
                 type="button"

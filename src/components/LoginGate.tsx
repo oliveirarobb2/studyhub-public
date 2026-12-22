@@ -63,8 +63,13 @@ export const LoginGate: React.FC<LoginGateProps> = ({
           <div className="w-12 h-12 rounded-2xl bg-white flex items-center justify-center shadow-lg">
             <Layers className="w-8 h-8 text-black" strokeWidth={2.1} />
           </div>
-          <h1 className="text-lg font-bold text-slate-100">StudyHub</h1>
-          <p className="text-xs text-slate-400">
+          <div>
+            <h1 className="text-lg font-bold text-slate-100 leading-tight">StudyHub</h1>
+            <p className="text-[11px] text-neutral-400 tracking-tight mt-0.5">
+              your single source of truth
+            </p>
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
             {totpRequired
               ? 'Enter your password and 6-digit Google Authenticator code.'
               : 'Enter your password to unlock your study workspace.'}

@@ -541,6 +541,35 @@ app.post('/api/gemini', requireAuth, async (req, res) => {
   }
 });
 
+// Lightweight per-IP rate limiter for /demo page loads (protects free Render tier from spam)
+const demoHits = new Map();
+const DEMO_WINDOW_MS = 60 * 1000;
+const DEMO_MAX_PER_MIN = 20;
+
+app.use('/demo', (req, res, next) => {
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  // Opportunistic cleanup so memory stays flat
+  if (demoHits.size > 500) {
+    for (const [k, v] of demoHits) {
+      if (now > v.resetAt) demoHits.delete(k);
+    }
+  }
+  const entry = demoHits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    demoHits.set(ip, { count: 1, resetAt: now + DEMO_WINDOW_MS });
+    return next();
+  }
+  entry.count += 1;
+  if (entry.count > DEMO_MAX_PER_MIN) {
+    res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+    return res
+      .status(429)
+      .send('Too many requests to the demo right now. Please wait a minute and try again.');
+  }
+  next();
+});
+
 // Serve built SPA in production (Render)
 const distDir = path.join(__dirname, '..', 'dist');
 app.use(express.static(distDir));

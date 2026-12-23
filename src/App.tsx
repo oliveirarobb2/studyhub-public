@@ -119,31 +119,41 @@ export default function App() {
     return 240;
   });
 
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    setIsResizingSidebar(true);
     const startX = e.clientX;
     const startW = sidebarWidth;
-    const onMove = (ev: PointerEvent) => {
-      const next = Math.min(480, Math.max(200, startW + (ev.clientX - startX)));
-      setSidebarWidth(next);
-    };
-    const onUp = (ev: PointerEvent) => {
-      const finalW = Math.min(480, Math.max(200, startW + (ev.clientX - startX)));
-      setSidebarWidth(finalW);
+    let latestW = startW;
+
+    const cleanup = () => {
+      setIsResizingSidebar(false);
       try {
-        localStorage.setItem('studyhub_sidebar_width', String(finalW));
+        localStorage.setItem('studyhub_sidebar_width', String(latestW));
       } catch {
         // ignore
       }
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
+
+    const onMove = (ev: PointerEvent) => {
+      latestW = Math.min(480, Math.max(200, startW + (ev.clientX - startX)));
+      setSidebarWidth(latestW);
+    };
+
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   const [expandedCats, setExpandedCats] = useState<Record<SpaceCategory, boolean>>({
@@ -1254,12 +1264,19 @@ export default function App() {
           </footer>
         </aside>
 
-        {/* Drag handle to resize sidebar */}
+        {/* Drag handle to resize sidebar (with wider invisible hit target) */}
         <div
           onPointerDown={startSidebarResize}
-          className="w-1 shrink-0 bg-surface-border hover:bg-neutral-500 active:bg-indigo-500 cursor-col-resize transition-colors"
+          className="relative w-px shrink-0 bg-surface-border hover:bg-neutral-400 active:bg-indigo-500 cursor-col-resize transition-colors z-10"
           title="Drag to resize sidebar"
-        />
+        >
+          <div className="absolute inset-y-0 -left-1.5 -right-1.5 cursor-col-resize" />
+        </div>
+
+        {/* Shield overlay during drag so PDF/YouTube iframes never swallow pointer events */}
+        {isResizingSidebar && (
+          <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
+        )}
 
         {/* Center Workspace */}
         <main className="flex-1 min-w-0 flex flex-col bg-surface overflow-hidden relative">

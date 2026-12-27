@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookMarked,
   Cloud,
+  Contrast,
   FileText,
   FolderKanban,
   GraduationCap,
@@ -13,6 +14,7 @@ import {
   List,
   Loader2,
   Mic,
+  Moon,
   PenLine,
   PenTool,
   Pin,
@@ -20,6 +22,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
   Youtube,
@@ -86,6 +89,14 @@ const CATEGORY_ICONS: Record<SpaceCategory, React.FC<{ className?: string }>> = 
 };
 
 type NavFilter = 'all' | 'pinned' | 'sketch' | string; // space.id
+type AppTheme = 'dark' | 'light' | 'gray';
+
+const THEME_ORDER: AppTheme[] = ['dark', 'light', 'gray'];
+const THEME_META: Record<AppTheme, { label: string; color: string }> = {
+  dark: { label: 'Dark', color: '#0a0a0a' },
+  light: { label: 'Light', color: '#f8fafc' },
+  gray: { label: 'Gray', color: '#2b2d31' },
+};
 
 const SKETCH_SPACE_ID = 'sketch';
 
@@ -108,6 +119,32 @@ export default function App() {
   const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = localStorage.getItem('studyhub_theme');
+      if (saved === 'dark' || saved === 'light' || saved === 'gray') return saved;
+    } catch {
+      // ignore
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme !== 'light');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_META[theme].color);
+    try {
+      localStorage.setItem('studyhub_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const cycleTheme = () => {
+    setTheme((prev) => THEME_ORDER[(THEME_ORDER.indexOf(prev) + 1) % THEME_ORDER.length]);
+  };
+
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [itemHeaderActionsEl, setItemHeaderActionsEl] = useState<HTMLDivElement | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -888,7 +925,7 @@ export default function App() {
             }}
             className="flex items-center gap-2 shrink-0 group"
           >
-            <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center shadow-sm shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-white border border-surface-border flex items-center justify-center shadow-sm shrink-0">
               <Layers className="w-[22px] h-[22px] text-black" strokeWidth={2.1} />
             </div>
             <div className="hidden sm:flex flex-col justify-between h-8 text-left">
@@ -1023,6 +1060,22 @@ export default function App() {
                 : 'Drive Setup'}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={cycleTheme}
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition"
+            title={`Theme: ${THEME_META[theme].label} — click to switch`}
+            aria-label={`Switch theme (current: ${THEME_META[theme].label})`}
+          >
+            {theme === 'dark' ? (
+              <Moon className="w-4 h-4" />
+            ) : theme === 'light' ? (
+              <Sun className="w-4 h-4" />
+            ) : (
+              <Contrast className="w-4 h-4" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -1426,6 +1479,7 @@ export default function App() {
               <div className="flex-1 min-h-0 overflow-hidden">
                 {activeItem.type === 'note' ? (
                   <NoteEditor
+                    itemId={activeItem.id}
                     title={activeItem.title}
                     spaceName={spaceById(activeItem.spaceId)?.name}
                     value={activeItem.content}

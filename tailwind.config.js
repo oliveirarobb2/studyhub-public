@@ -10,10 +10,10 @@ export default {
       },
       colors: {
         surface: {
-          DEFAULT: '#0a0a0a',
-          raised: '#141414',
-          hover: '#1f1f1f',
-          border: '#2e2e2e',
+          DEFAULT: 'rgb(var(--surface) / <alpha-value>)',
+          raised: 'rgb(var(--surface-raised) / <alpha-value>)',
+          hover: 'rgb(var(--surface-hover) / <alpha-value>)',
+          border: 'rgb(var(--surface-border) / <alpha-value>)',
         },
         accent: {
           DEFAULT: '#6366f1',

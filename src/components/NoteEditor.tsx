@@ -1,9 +1,10 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Columns, Download, Eye, IndentIncrease, PenLine, Sigma } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Columns, Download, ExternalLink, Eye, IndentIncrease, PenLine, Sigma } from 'lucide-react';
 import { renderMarkdownWithMath } from '../lib/markdown';
 import { exportNoteToPdf } from '../lib/exportPdf';
 
 interface NoteEditorProps {
+  itemId: string;
   title: string;
   spaceName?: string;
   value: string;
@@ -25,6 +26,7 @@ const MATH_SNIPPETS = [
 ];
 
 export const NoteEditor: React.FC<NoteEditorProps> = ({
+  itemId,
   title,
   spaceName,
   value,
@@ -39,7 +41,58 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       return true;
     }
   });
+  const [splitPct, setSplitPct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('studyhub_note_split_pct'));
+      if (saved >= 25 && saved <= 75) return saved;
+    } catch {
+      // ignore
+    }
+    return 50;
+  });
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const previewTabRef = useRef<{ win: Window; noteId: string } | null>(null);
+
+  const startSplitResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    setIsResizingSplit(true);
+    let latestPct = splitPct;
+
+    const cleanup = () => {
+      setIsResizingSplit(false);
+      try {
+        localStorage.setItem('studyhub_note_split_pct', String(latestPct));
+      } catch {
+        // ignore
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      latestPct = Math.round(Math.min(75, Math.max(25, pct)) * 10) / 10;
+      setSplitPct(latestPct);
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
+  };
 
   const toggleIndent = () => {
     setIndentParagraphs((prev) => {
@@ -81,6 +134,109 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   };
 
   const renderedHtml = useMemo(() => renderMarkdownWithMath(value), [value]);
+
+  const openPreviewInNewTab = () => {
+    const existing = previewTabRef.current;
+    if (existing && existing.noteId === itemId && !existing.win.closed) {
+      existing.win.focus();
+      return;
+    }
+
+    const win = window.open('', '_blank');
+    if (!win) {
+      alert('Please allow pop-ups for StudyHub to open the note preview in a new tab.');
+      return;
+    }
+
+    const styleTags = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
+      .map((el) => el.outerHTML)
+      .join('\n');
+    const currentTheme = document.documentElement.dataset.theme || 'dark';
+    const safeTitle = escapeHtml(title || 'StudyHub Note');
+    const safeSpace = spaceName ? escapeHtml(spaceName) : '';
+    const bodyHtml =
+      renderedHtml ||
+      '<p class="text-slate-500 italic">Nothing written yet. Start typing Markdown or LaTeX equations…</p>';
+
+    win.document.open();
+    win.document.write(`<!doctype html>
+<html lang="en" data-theme="${currentTheme}" class="${currentTheme !== 'light' ? 'dark' : ''}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle} — Preview</title>
+  ${styleTags}
+  <style>
+    html, body {
+      height: auto !important;
+      min-height: 100%;
+      overflow: auto !important;
+    }
+  </style>
+</head>
+<body class="bg-surface text-slate-100 antialiased">
+  <main class="max-w-4xl mx-auto px-6 sm:px-10 py-10">
+    <header class="pb-4 mb-6 border-b border-surface-border">
+      <p id="sh-preview-space" class="text-xs uppercase tracking-wider text-slate-400 mb-1">${safeSpace}</p>
+      <h1 id="sh-preview-title" class="text-2xl font-bold text-slate-100">${safeTitle}</h1>
+    </header>
+    <article id="sh-preview-body" class="markdown-preview text-[15.5px] ${
+      indentParagraphs ? 'indent-paragraphs' : ''
+    }">
+      ${bodyHtml}
+    </article>
+  </main>
+</body>
+</html>`);
+    win.document.close();
+
+    previewTabRef.current = { win, noteId: itemId };
+  };
+
+  // Keep the opened preview tab live-synced while editing the same note
+  useEffect(() => {
+    const active = previewTabRef.current;
+    if (!active || active.noteId !== itemId || active.win.closed) return;
+    try {
+      const doc = active.win.document;
+      doc.title = `${title || 'StudyHub Note'} — Preview`;
+      const titleEl = doc.getElementById('sh-preview-title');
+      if (titleEl) titleEl.textContent = title || 'StudyHub Note';
+      const spaceEl = doc.getElementById('sh-preview-space');
+      if (spaceEl) spaceEl.textContent = spaceName || '';
+      const bodyEl = doc.getElementById('sh-preview-body');
+      if (bodyEl) {
+        bodyEl.className = `markdown-preview text-[15.5px] ${
+          indentParagraphs ? 'indent-paragraphs' : ''
+        }`;
+        bodyEl.innerHTML =
+          renderedHtml ||
+          '<p class="text-slate-500 italic">Nothing written yet. Start typing Markdown or LaTeX equations…</p>';
+      }
+    } catch {
+      // ignore cross-window errors if tab navigated away
+    }
+  }, [itemId, title, spaceName, renderedHtml, indentParagraphs]);
+
+  // Mirror visual theme changes to an open preview tab
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      const active = previewTabRef.current;
+      if (!active || active.win.closed) return;
+      try {
+        const t = document.documentElement.dataset.theme || 'dark';
+        active.win.document.documentElement.dataset.theme = t;
+        active.win.document.documentElement.classList.toggle('dark', t !== 'light');
+      } catch {
+        // ignore
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   const insertSnippet = (snippet: string) => {
     const el = textareaRef.current;
@@ -131,6 +287,16 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openPreviewInNewTab}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border bg-surface border-surface-border text-slate-300 hover:text-white hover:border-indigo-500/40 transition"
+            title="Open live full-size preview in a new browser tab"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Open Tab
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -193,7 +359,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       </div>
 
       {/* Editor + Preview panes */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div ref={splitContainerRef} className="flex-1 min-h-0 flex overflow-hidden">
         {(mode === 'write' || mode === 'split') && (
           <textarea
             ref={textareaRef}
@@ -202,10 +368,25 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             onKeyDown={handleKeyDown}
             placeholder="Write in Markdown… use $E=mc^2$ for inline LaTeX, $$...$$ for block equations, and [[Title]] to link items."
             spellCheck
+            style={mode === 'split' ? { width: `${splitPct}%` } : undefined}
             className={`h-full resize-none bg-surface p-5 text-[14.5px] leading-relaxed font-mono text-slate-100 placeholder-slate-500 focus:outline-none overflow-y-auto ${
-              mode === 'split' ? 'w-1/2 border-r border-surface-border' : 'w-full'
+              mode === 'split' ? 'shrink-0' : 'w-full'
             }`}
           />
+        )}
+
+        {mode === 'split' && (
+          <div
+            onPointerDown={startSplitResize}
+            className="relative w-px shrink-0 bg-surface-border hover:bg-neutral-400 active:bg-indigo-500 cursor-col-resize transition-colors z-10"
+            title="Drag to resize editor and preview"
+          >
+            <div className="absolute inset-y-0 -left-1.5 -right-1.5 cursor-col-resize" />
+          </div>
+        )}
+
+        {isResizingSplit && (
+          <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
         )}
 
         {(mode === 'preview' || mode === 'split') && (
@@ -213,7 +394,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             onClick={handlePreviewClick}
             className={`h-full overflow-y-auto p-6 bg-surface-raised/20 markdown-preview ${
               indentParagraphs ? 'indent-paragraphs' : ''
-            } ${mode === 'split' ? 'w-1/2' : 'w-full max-w-4xl mx-auto'}`}
+            } ${mode === 'split' ? 'flex-1 min-w-0' : 'w-full max-w-4xl mx-auto'}`}
             dangerouslySetInnerHTML={{
               __html:
                 renderedHtml ||
@@ -225,3 +406,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     </div>
   );
 };
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}

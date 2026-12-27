@@ -40,6 +40,51 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
   const [newPage, setNewPage] = useState('');
   const [newTime, setNewTime] = useState('');
   const [ytStart, setYtStart] = useState<number | null>(null);
+  const [annotationsWidth, setAnnotationsWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('studyhub_annotations_width'));
+      if (saved >= 200 && saved <= 560) return saved;
+    } catch {
+      // ignore
+    }
+    return 288;
+  });
+  const [isResizingAnnotations, setIsResizingAnnotations] = useState(false);
+
+  const startAnnotationsResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsResizingAnnotations(true);
+    const startX = e.clientX;
+    const startW = annotationsWidth;
+    let latestW = startW;
+
+    const cleanup = () => {
+      setIsResizingAnnotations(false);
+      try {
+        localStorage.setItem('studyhub_annotations_width', String(latestW));
+      } catch {
+        // ignore
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      latestW = Math.min(560, Math.max(200, startW - (ev.clientX - startX)));
+      setAnnotationsWidth(latestW);
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
+  };
 
   const audioRef = useRef<HTMLAudioElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -582,8 +627,25 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
         )}
       </div>
 
+      {/* Drag handle to resize Annotations panel */}
+      <div
+        onPointerDown={startAnnotationsResize}
+        className="relative w-px shrink-0 bg-surface-border hover:bg-neutral-400 active:bg-indigo-500 cursor-col-resize transition-colors z-10"
+        title="Drag to resize annotations panel"
+      >
+        <div className="absolute inset-y-0 -left-1.5 -right-1.5 cursor-col-resize" />
+      </div>
+
+      {/* Shield overlay during drag so PDF/YouTube iframes never swallow pointer events */}
+      {isResizingAnnotations && (
+        <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
+      )}
+
       {/* Right side: Linked Annotations / Timestamps / Page Notes */}
-      <aside className="w-72 shrink-0 border-l border-surface-border bg-surface-raised/50 flex flex-col min-h-0">
+      <aside
+        className="shrink-0 bg-surface-raised/50 flex flex-col min-h-0"
+        style={{ width: `${annotationsWidth}px` }}
+      >
         <div className="px-3.5 py-2.5 border-b border-surface-border">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             Annotations & Notes

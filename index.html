@@ -9,8 +9,17 @@
     <link rel="apple-touch-icon" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
   </head>
-  <body class="bg-[#0a0a0a] text-neutral-100 antialiased overflow-hidden">
+  <body class="bg-surface text-slate-100 antialiased overflow-hidden">
     <div id="root"></div>
+    <script>
+      try {
+        var t = localStorage.getItem('studyhub_theme');
+        if (t === 'light' || t === 'gray' || t === 'dark') {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.classList.toggle('dark', t !== 'light');
+        }
+      } catch (e) {}
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

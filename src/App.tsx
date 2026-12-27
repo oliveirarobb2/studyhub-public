@@ -109,6 +109,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [itemHeaderActionsEl, setItemHeaderActionsEl] = useState<HTMLDivElement | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('studyhub_sidebar_width'));
@@ -1376,7 +1377,10 @@ export default function App() {
                   />
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {(activeItem.type === 'pdf' || activeItem.type === 'image') && (
+                    <div ref={setItemHeaderActionsEl} className="flex items-center gap-2" />
+                  )}
                   <select
                     value={activeItem.spaceId}
                     onChange={(e) => updateItem(activeItem.id, { spaceId: e.target.value })}
@@ -1440,6 +1444,7 @@ export default function App() {
                     settings={settings}
                     onUpdate={(patch) => updateItem(activeItem.id, patch)}
                     onAskGeminiImage={handleSendImageToGemini}
+                    headerActionsContainer={itemHeaderActionsEl}
                   />
                 )}
               </div>

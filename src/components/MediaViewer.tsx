@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Clock,
   Download,
@@ -21,6 +22,7 @@ interface MediaViewerProps {
   settings: AppSettings;
   onUpdate: (patch: Partial<StudyItem>) => void;
   onAskGeminiImage?: (dataUrl: string, prompt: string) => void;
+  headerActionsContainer?: HTMLElement | null;
 }
 
 export const MediaViewer: React.FC<MediaViewerProps> = ({
@@ -28,6 +30,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
   settings,
   onUpdate,
   onAskGeminiImage,
+  headerActionsContainer,
 }) => {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
@@ -288,8 +291,75 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
 
   const ytId = item.type === 'youtube' ? extractYouTubeId(item.url || '') : null;
 
+  const pdfHeaderActions =
+    item.type === 'pdf' ? (
+      <>
+        {blobUrl && (
+          <button
+            type="button"
+            onClick={handleOpenPdfWindow}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
+            title="Open PDF in a separate window"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Open in Window
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30 transition"
+          title={item.fileName || 'Upload PDF'}
+        >
+          <FileUp className="w-3.5 h-3.5" />
+          {item.fileName ? 'Replace PDF' : 'Upload PDF'}
+        </button>
+      </>
+    ) : null;
+
+  const imageHeaderActions =
+    item.type === 'image' ? (
+      <>
+        {blobUrl && (
+          <>
+            <button
+              type="button"
+              onClick={handleImageOcr}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30 transition"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Extract Text / LaTeX
+            </button>
+            <button
+              type="button"
+              onClick={handleImageDownload}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
+              title="Download image"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface border border-surface-border text-slate-200 hover:text-white transition"
+          title={item.fileName || 'Upload Photo'}
+        >
+          <FileUp className="w-3.5 h-3.5" />
+          {blobUrl ? 'Replace' : 'Upload Photo'}
+        </button>
+      </>
+    ) : null;
+
+  const portalActions = pdfHeaderActions || imageHeaderActions;
+
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
+      {headerActionsContainer && portalActions
+        ? createPortal(portalActions, headerActionsContainer)
+        : null}
       {/* Main media pane */}
       <div className="flex-1 min-w-0 flex flex-col bg-[#0c0c0c] overflow-y-auto">
         <input
@@ -312,32 +382,6 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
 
         {item.type === 'pdf' && (
           <div className="flex flex-col h-full min-h-0">
-            <div className="flex items-center justify-between px-4 py-2 border-b border-surface-border bg-surface-raised/60">
-              <span className="text-xs text-slate-400 truncate">
-                {item.fileName || 'No PDF attached yet'}
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                {blobUrl && (
-                  <button
-                    type="button"
-                    onClick={handleOpenPdfWindow}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
-                    title="Open PDF in a separate window"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Open in Window
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  {item.fileName ? 'Replace PDF' : 'Upload PDF'}
-                </button>
-              </div>
-            </div>
             {blobUrl ? (
               <iframe
                 src={blobUrl}
@@ -517,42 +561,6 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
 
         {item.type === 'image' && (
           <div className="flex flex-col h-full min-h-0">
-            <div className="flex items-center justify-between px-4 py-2 border-b border-surface-border bg-surface-raised/60">
-              <span className="text-xs text-slate-400 truncate">
-                {item.fileName || 'No photo attached yet'}
-              </span>
-              <div className="flex items-center gap-2">
-                {blobUrl && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleImageOcr}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      Extract Text / LaTeX
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleImageDownload}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
-                      title="Download image"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Download
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  {blobUrl ? 'Replace' : 'Upload Photo'}
-                </button>
-              </div>
-            </div>
             <div className="flex-1 flex items-center justify-center p-6 overflow-auto">
               {blobUrl ? (
                 <img

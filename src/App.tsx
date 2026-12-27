@@ -547,6 +547,41 @@ export default function App() {
     });
   }, [items, nav, typeFilter, searchQuery]);
 
+  const matchingSpaces = useMemo(() => {
+    const raw = searchQuery.trim();
+    if (!raw) return [];
+    const norm = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const q = norm(raw);
+    return spaces.filter((sp) => {
+      const hay = norm(
+        [sp.name, sp.description || '', SPACE_CATEGORY_META[sp.category].label].join(' ')
+      );
+      return hay.includes(q);
+    });
+  }, [spaces, searchQuery]);
+
+  const openSpaceFromSearch = (sp: Space) => {
+    // Expand category and all ancestor spaces so the target is visible in the sidebar
+    setExpandedCats((prev) => ({ ...prev, [sp.category]: true }));
+    const ancestors = getBreadcrumbs(sp);
+    if (ancestors.length > 1) {
+      setExpandedSpaces((prev) => {
+        const next = { ...prev };
+        for (const a of ancestors.slice(0, -1)) {
+          next[a.id] = true;
+        }
+        return next;
+      });
+    }
+    setNav(sp.id);
+    setActiveItemId(null);
+    setSearchQuery('');
+  };
+
   const updateSettings = (next: AppSettings) => {
     setSettings(next);
     saveSettings(next);
@@ -949,7 +984,7 @@ export default function App() {
                 setSearchQuery(e.target.value);
                 if (activeItemId) setActiveItemId(null);
               }}
-              placeholder="Search notes, formulas, PDFs… (Ctrl+K)"
+              placeholder="Search sections, notes, formulas, PDFs… (Ctrl+K)"
               className="w-full rounded-lg bg-surface border border-surface-border pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
             />
           </div>
@@ -1609,6 +1644,54 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Matching sections & subsections for current search */}
+              {matchingSpaces.length > 0 && (
+                <div className="space-y-2">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Sections &amp; Subsections ({matchingSpaces.length})
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {matchingSpaces.map((sp) => {
+                      const trail = getBreadcrumbs(sp);
+                      const parentPath =
+                        trail.length > 1
+                          ? trail
+                              .slice(0, -1)
+                              .map((b) => b.name)
+                              .join(' › ')
+                          : SPACE_CATEGORY_META[sp.category].label;
+                      return (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          onClick={() => openSpaceFromSearch(sp)}
+                          className="group flex items-center justify-between rounded-xl border border-surface-border bg-surface-raised hover:border-indigo-500/50 hover:bg-surface-hover/70 px-3.5 py-2.5 text-left transition"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: sp.color }}
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-100 group-hover:text-indigo-200 truncate transition">
+                                {sp.name}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {parentPath}
+                                {sp.description ? ` · ${sp.description}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-[11px] text-slate-500 ml-2 shrink-0">
+                            {getSpaceItemCount(sp.id)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Subsections inside active Space */}
               {activeSpace &&
                 spaces.filter((s) => s.parentId === activeSpace.id).length > 0 && (
@@ -1693,31 +1776,33 @@ export default function App() {
 
               {/* Items grid / list */}
               {filteredItems.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-surface-border p-12 text-center space-y-3">
-                  <p className="text-sm text-slate-300 font-medium">
-                    No study items match this view yet.
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Click <strong>+ New</strong> above or drag & drop a PDF, audio, or photo onto
-                    this window.
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => createItem('note')}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white"
-                    >
-                      + New Note / LaTeX
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => createItem('canvas')}
-                      className="px-3 py-1.5 rounded-lg text-xs bg-surface-raised border border-surface-border text-slate-200 hover:border-indigo-500/40"
-                    >
-                      + New Canvas
-                    </button>
+                matchingSpaces.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-surface-border p-12 text-center space-y-3">
+                    <p className="text-sm text-slate-300 font-medium">
+                      No study items match this view yet.
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Click <strong>+ New</strong> above or drag & drop a PDF, audio, or photo onto
+                      this window.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => createItem('note')}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white"
+                      >
+                        + New Note / LaTeX
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => createItem('canvas')}
+                        className="px-3 py-1.5 rounded-lg text-xs bg-surface-raised border border-surface-border text-slate-200 hover:border-indigo-500/40"
+                      >
+                        + New Canvas
+                      </button>
+                    </div>
                   </div>
-                </div>
+                ) : null
               ) : layout === 'grid' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {filteredItems.map((item) => {

@@ -164,6 +164,50 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     reader.readAsDataURL(rec.blob);
   };
 
+  const handleOpenPdfWindow = async () => {
+    if (!item.blobKey) return;
+    const win = window.open('', '_blank', 'width=1100,height=850');
+    if (!win) {
+      alert('Please allow pop-ups for StudyHub to open PDFs in a new window.');
+      return;
+    }
+    const rec = await db.files.get(item.blobKey);
+    if (!rec?.blob) {
+      win.close();
+      return;
+    }
+    const pdfBlob =
+      rec.blob.type === 'application/pdf'
+        ? rec.blob
+        : new Blob([rec.blob], { type: 'application/pdf' });
+    const freshUrl = URL.createObjectURL(pdfBlob);
+    const safeTitle = (item.title || item.fileName || 'PDF Document')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+    win.document.open();
+    win.document.write(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${safeTitle}</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1e1e1e; }
+    iframe { width: 100%; height: 100%; border: 0; display: block; }
+  </style>
+</head>
+<body>
+  <iframe src="${freshUrl}" title="${safeTitle}"></iframe>
+</body>
+</html>`);
+    win.document.close();
+    win.addEventListener('beforeunload', () => {
+      URL.revokeObjectURL(freshUrl);
+    });
+  };
+
   const handleImageDownload = () => {
     if (!blobUrl) return;
     const extMap: Record<string, string> = {
@@ -272,14 +316,27 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               <span className="text-xs text-slate-400 truncate">
                 {item.fileName || 'No PDF attached yet'}
               </span>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30"
-              >
-                <FileUp className="w-3.5 h-3.5" />
-                {item.fileName ? 'Replace PDF' : 'Upload PDF'}
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {blobUrl && (
+                  <button
+                    type="button"
+                    onClick={handleOpenPdfWindow}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
+                    title="Open PDF in a separate window"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Open in Window
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  {item.fileName ? 'Replace PDF' : 'Upload PDF'}
+                </button>
+              </div>
             </div>
             {blobUrl ? (
               <iframe

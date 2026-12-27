@@ -1648,7 +1648,7 @@ export default function App() {
               {matchingSpaces.length > 0 && (
                 <div className="space-y-2">
                   <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Sections &amp; Subsections ({matchingSpaces.length})
+                    Sections ({matchingSpaces.length})
                   </h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {matchingSpaces.map((sp) => {

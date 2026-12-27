@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { FolderUp, Trash2, X } from 'lucide-react';
 import type { Space, SpaceCategory } from '../types';
 import { SPACE_CATEGORY_META } from '../types';
+
+export type DeleteSpaceMode = 'move-up' | 'delete-all';
 
 interface NewSpaceModalProps {
   open: boolean;
   defaultCategory?: SpaceCategory;
   editingSpace?: Space | null;
   parentSpace?: Space | null;
+  parentName?: string;
+  itemCount?: number;
+  subsectionCount?: number;
   onClose: () => void;
   onCreate: (
     name: string,
@@ -20,7 +25,7 @@ interface NewSpaceModalProps {
     id: string,
     patch: { name: string; category: SpaceCategory; color: string; description: string }
   ) => void;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string, mode: DeleteSpaceMode) => void;
 }
 
 const COLORS = ['#6366f1', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4'];
@@ -30,6 +35,9 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
   defaultCategory = 'class',
   editingSpace = null,
   parentSpace = null,
+  parentName,
+  itemCount = 0,
+  subsectionCount = 0,
   onClose,
   onCreate,
   onUpdate,
@@ -39,9 +47,14 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
   const [category, setCategory] = useState<SpaceCategory>(defaultCategory);
   const [color, setColor] = useState(SPACE_CATEGORY_META[defaultCategory].accent);
   const [description, setDescription] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmingDelete(false);
+      return;
+    }
+    setConfirmingDelete(false);
     if (editingSpace) {
       setName(editingSpace.name);
       setCategory(editingSpace.category);
@@ -89,16 +102,138 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
 
   const handleDelete = () => {
     if (!editingSpace || !onDelete) return;
-    const destination = editingSpace.parentId ? 'the parent section' : 'Sketch';
-    if (
-      confirm(
-        `Delete "${editingSpace.name}"? Its items will be moved to ${destination} (and any subsections moved up).`
-      )
-    ) {
-      onDelete(editingSpace.id);
-      onClose();
-    }
+    setConfirmingDelete(true);
   };
+
+  const confirmDeleteWithMode = (mode: DeleteSpaceMode) => {
+    if (!editingSpace || !onDelete) return;
+    onDelete(editingSpace.id, mode);
+    onClose();
+  };
+
+  if (confirmingDelete && editingSpace && onDelete) {
+    const hasContents = itemCount > 0 || subsectionCount > 0;
+    const destination = editingSpace.parentId
+      ? parentName || 'the parent section'
+      : 'Sketch';
+    const sectionLabel = isSubsection ? 'subsection' : 'section';
+
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+        <div className="w-full max-w-md rounded-2xl border border-surface-border bg-surface-raised shadow-2xl overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-surface-border">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Delete &ldquo;{editingSpace.name}&rdquo;?
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {hasContents
+                  ? [
+                      itemCount > 0
+                        ? `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`
+                        : null,
+                      subsectionCount > 0
+                        ? `${subsectionCount} ${
+                            subsectionCount === 1 ? 'subsection' : 'subsections'
+                          }`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' and ') + ' inside'
+                  : `This ${sectionLabel} is empty.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-5 space-y-3">
+            {hasContents ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => confirmDeleteWithMode('move-up')}
+                  className="w-full text-left rounded-xl border border-surface-border bg-surface hover:border-indigo-500/60 hover:bg-indigo-500/10 p-3.5 transition flex items-start gap-3"
+                >
+                  <div className="p-2 rounded-lg bg-indigo-500/15 text-indigo-300 shrink-0 mt-0.5">
+                    <FolderUp className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-slate-100">
+                      Delete {sectionLabel} only &mdash; move files up
+                    </p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Items move up to{' '}
+                      <span className="text-slate-200 font-medium">{destination}</span>
+                      {subsectionCount > 0
+                        ? ' and child subsections move up one level'
+                        : ''}
+                      .
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => confirmDeleteWithMode('delete-all')}
+                  className="w-full text-left rounded-xl border border-rose-500/30 bg-rose-500/5 hover:border-rose-500/70 hover:bg-rose-500/15 p-3.5 transition flex items-start gap-3"
+                >
+                  <div className="p-2 rounded-lg bg-rose-500/15 text-rose-300 shrink-0 mt-0.5">
+                    <Trash2 className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-rose-200">
+                      Delete {sectionLabel} &amp; all contents
+                    </p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Permanently deletes this {sectionLabel}
+                      {subsectionCount > 0
+                        ? `, ${subsectionCount} ${
+                            subsectionCount === 1 ? 'subsection' : 'subsections'
+                          }`
+                        : ''}
+                      {itemCount > 0
+                        ? ` and all ${itemCount} ${itemCount === 1 ? 'item' : 'items'} inside`
+                        : ''}
+                      .
+                    </p>
+                  </div>
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-slate-300">
+                Are you sure you want to permanently delete this empty {sectionLabel}?
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-surface-border bg-surface/50">
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(false)}
+              className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-surface-hover"
+            >
+              Back
+            </button>
+            {!hasContents && (
+              <button
+                type="button"
+                onClick={() => confirmDeleteWithMode('delete-all')}
+                className="px-4 py-1.5 rounded-lg text-xs font-medium bg-rose-500 hover:bg-rose-400 text-white"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">

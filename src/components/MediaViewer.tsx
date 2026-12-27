@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Clock,
+  Download,
   ExternalLink,
   FileUp,
   Loader2,
@@ -161,6 +162,30 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       }
     };
     reader.readAsDataURL(rec.blob);
+  };
+
+  const handleImageDownload = () => {
+    if (!blobUrl) return;
+    const extMap: Record<string, string> = {
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/webp': '.webp',
+      'image/gif': '.gif',
+      'image/svg+xml': '.svg',
+      'image/bmp': '.bmp',
+    };
+    const fallbackExt = (item.mimeType && extMap[item.mimeType]) || '.png';
+    const baseTitle =
+      (item.title || 'image').replace(/[\\/:*?"<>|]/g, '_').trim() || 'image';
+    const fileName =
+      item.fileName?.trim() ||
+      (baseTitle.includes('.') ? baseTitle : `${baseTitle}${fallbackExt}`);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleAudioTranscribe = async () => {
@@ -441,14 +466,25 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               </span>
               <div className="flex items-center gap-2">
                 {blobUrl && (
-                  <button
-                    type="button"
-                    onClick={handleImageOcr}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Extract Text / LaTeX
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleImageOcr}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Extract Text / LaTeX
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleImageDownload}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
+                      title="Download image"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"

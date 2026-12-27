@@ -73,7 +73,9 @@
 
 .markdown-preview.indent-paragraphs p:has(> .para-indent:first-child),
 .markdown-preview.indent-paragraphs li p,
-.markdown-preview.indent-paragraphs blockquote p {
+.markdown-preview.indent-paragraphs blockquote p,
+.markdown-preview.indent-paragraphs td p,
+.markdown-preview.indent-paragraphs th p {
   text-indent: 0;
 }
 
@@ -161,4 +163,47 @@
 .markdown-preview hr {
   border-color: #2e2e2e;
   margin: 1rem 0;
+}
+
+.markdown-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0;
+  font-size: 0.92em;
+  border: 1px solid #3f3f46;
+}
+
+.markdown-preview thead {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.markdown-preview th,
+.markdown-preview td {
+  border: 1px solid #3f3f46;
+  padding: 0.45rem 0.75rem;
+  vertical-align: top;
+}
+
+.markdown-preview th:not([align]),
+.markdown-preview td:not([align]) {
+  text-align: left;
+}
+
+.markdown-preview th[align='center'],
+.markdown-preview td[align='center'] {
+  text-align: center;
+}
+
+.markdown-preview th[align='right'],
+.markdown-preview td[align='right'] {
+  text-align: right;
+}
+
+.markdown-preview th {
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.markdown-preview tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.025);
 }

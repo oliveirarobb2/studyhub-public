@@ -48,7 +48,7 @@ import { CanvasEditor } from './components/CanvasEditor';
 import { MediaViewer } from './components/MediaViewer';
 import { GeminiDrawer } from './components/GeminiDrawer';
 import { SettingsModal } from './components/SettingsModal';
-import { NewSpaceModal } from './components/NewSpaceModal';
+import { NewSpaceModal, type DeleteSpaceMode } from './components/NewSpaceModal';
 import { LoginGate } from './components/LoginGate';
 import { IS_DEMO_MODE } from './lib/demo';
 import {
@@ -549,11 +549,36 @@ export default function App() {
     scheduleAutoSync(800);
   };
 
-  const deleteSpace = async (id: string) => {
+  const deleteSpace = async (id: string, mode: DeleteSpaceMode = 'move-up') => {
     lastLocalChangeAtRef.current = Date.now();
     dirtyVersionRef.current += 1;
     const target = spaces.find((s) => s.id === id);
     const parentId = target?.parentId;
+
+    if (mode === 'delete-all') {
+      const spaceIdsToDelete = new Set([id, ...getDescendantIds(id)]);
+      const itemsToDelete = items.filter((i) => spaceIdsToDelete.has(i.spaceId));
+      const itemIdsToDelete = new Set(itemsToDelete.map((i) => i.id));
+      const blobKeysToDelete = itemsToDelete
+        .map((i) => i.blobKey)
+        .filter((k): k is string => Boolean(k));
+
+      setItems((prev) => prev.filter((i) => !itemIdsToDelete.has(i.id)));
+      setSpaces((prev) => prev.filter((s) => !spaceIdsToDelete.has(s.id)));
+      if (spaceIdsToDelete.has(nav)) setNav(parentId || 'all');
+      if (activeItemId && itemIdsToDelete.has(activeItemId)) setActiveItemId(null);
+
+      await Promise.all([
+        db.spaces.bulkDelete(Array.from(spaceIdsToDelete)),
+        ...(itemIdsToDelete.size > 0
+          ? [db.items.bulkDelete(Array.from(itemIdsToDelete))]
+          : []),
+        ...(blobKeysToDelete.length > 0 ? [db.files.bulkDelete(blobKeysToDelete)] : []),
+      ]);
+      scheduleAutoSync(800);
+      return;
+    }
+
     // Subsections move their items up to the parent section; main sections move items to Sketch.
     const nextItemSpaceId = parentId || SKETCH_SPACE_ID;
     const affectedItems = items.filter((i) => i.spaceId === id);
@@ -1761,6 +1786,13 @@ export default function App() {
         defaultCategory={newSpaceCategory}
         editingSpace={editingSpace}
         parentSpace={parentForNewSpace}
+        parentName={
+          editingSpace?.parentId
+            ? spaces.find((s) => s.id === editingSpace.parentId)?.name
+            : undefined
+        }
+        itemCount={editingSpace ? getSpaceItemCount(editingSpace.id) : 0}
+        subsectionCount={editingSpace ? getDescendantIds(editingSpace.id).length : 0}
         onClose={() => {
           lastLocalChangeAtRef.current = Date.now();
           setNewSpaceOpen(false);

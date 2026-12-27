@@ -64,8 +64,8 @@ export function renderMarkdownWithMath(input: string): string {
       return line;
     }
     if (inFence) return line;
-    // Skip list items, headings, blockquotes, horizontal rules, and empty lines
-    if (/^\s*([-*+]|\d+\.|>|#{1,6}\s|---|\*\*\*)/.test(line)) return line;
+    // Skip list items, headings, blockquotes, horizontal rules, tables, and empty lines
+    if (/^\s*([-*+]|\d+\.|>|#{1,6}\s|---|\*\*\*|\|)/.test(line)) return line;
     const match = line.match(/^(\t| {2,})(?=\S)/);
     if (match) {
       return `%%SHINDENT%%${line.slice(match[1].length)}`;

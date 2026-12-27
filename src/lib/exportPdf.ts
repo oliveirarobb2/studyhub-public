@@ -137,11 +137,48 @@ export function exportNoteToPdf({
     }
     .markdown-preview.indent-paragraphs p:has(> .para-indent:first-child),
     .markdown-preview.indent-paragraphs li p,
-    .markdown-preview.indent-paragraphs blockquote p {
+    .markdown-preview.indent-paragraphs blockquote p,
+    .markdown-preview.indent-paragraphs td p,
+    .markdown-preview.indent-paragraphs th p {
       text-indent: 0;
     }
     .markdown-preview hr {
       border-color: #cbd5e1 !important;
+    }
+    .markdown-preview table {
+      width: 100%;
+      border-collapse: collapse !important;
+      margin: 0.85rem 0;
+      font-size: 10.5pt;
+      border: 1px solid #94a3b8 !important;
+    }
+    .markdown-preview thead {
+      display: table-header-group;
+      background: #f1f5f9 !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .markdown-preview tr {
+      break-inside: avoid;
+    }
+    .markdown-preview th,
+    .markdown-preview td {
+      border: 1px solid #94a3b8 !important;
+      padding: 6px 10px !important;
+      color: #1e293b !important;
+      vertical-align: top;
+    }
+    .markdown-preview th {
+      background: #f1f5f9 !important;
+      color: #0f172a !important;
+      font-weight: 600;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .markdown-preview tbody tr:nth-child(even) {
+      background: #f8fafc !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
   </style>
 </head>

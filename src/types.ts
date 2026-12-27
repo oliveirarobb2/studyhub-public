@@ -50,6 +50,8 @@ export interface StudyItem {
   canvasSyncedAt?: number;
   /** Optional Google Drive file ID for human-readable .md mirror in notes/ */
   noteDriveFileId?: string;
+  /** Last updatedAt timestamp synced to Drive for note .md mirror */
+  noteSyncedAt?: number;
 }
 
 export interface StoredFile {

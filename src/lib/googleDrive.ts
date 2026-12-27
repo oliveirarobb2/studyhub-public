@@ -505,34 +505,40 @@ export async function syncLibraryToDrive(
       }
     }
     if (item.type === 'note') {
-      syncedNotes += 1;
-      const safeTitle = (item.title || 'Untitled Note')
-        .replace(/[<>:"/\\|?*]+/g, '')
-        .trim()
-        .slice(0, 80);
-      const mdFileName = `${safeTitle || 'Note'}.md`;
-      const mdContent = [
-        `---`,
-        `title: "${(item.title || '').replace(/"/g, '\\"')}"`,
-        `section: "${spaceName(item.spaceId)}"`,
-        `updated: "${new Date(item.updatedAt).toISOString()}"`,
-        `---`,
-        ``,
-        item.content || '',
-      ].join('\n');
+      const needsNoteUpload =
+        !item.noteDriveFileId || !item.noteSyncedAt || item.updatedAt > item.noteSyncedAt;
+      if (needsNoteUpload) {
+        syncedNotes += 1;
+        const safeTitle = (item.title || 'Untitled Note')
+          .replace(/[<>:"/\\|?*]+/g, '')
+          .trim()
+          .slice(0, 80);
+        const mdFileName = `${safeTitle || 'Note'}.md`;
+        const mdContent = [
+          `---`,
+          `title: "${(item.title || '').replace(/"/g, '\\"')}"`,
+          `section: "${spaceName(item.spaceId)}"`,
+          `updated: "${new Date(item.updatedAt).toISOString()}"`,
+          `---`,
+          ``,
+          item.content || '',
+        ].join('\n');
 
-      onProgress?.(`Syncing note "${item.title}"…`);
-      const noteDriveId = await upsertTextFile(
-        token,
-        notesFolderId,
-        mdFileName,
-        mdContent,
-        'text/markdown',
-        item.noteDriveFileId
-      );
-      if (noteDriveId !== item.noteDriveFileId) {
+        onProgress?.(`Syncing note "${item.title}"…`);
+        const noteDriveId = await upsertTextFile(
+          token,
+          notesFolderId,
+          mdFileName,
+          mdContent,
+          'text/markdown',
+          item.noteDriveFileId
+        );
         nextItem.noteDriveFileId = noteDriveId;
-        await db.items.update(item.id, { noteDriveFileId: noteDriveId });
+        nextItem.noteSyncedAt = item.updatedAt;
+        await db.items.update(item.id, {
+          noteDriveFileId: noteDriveId,
+          noteSyncedAt: item.updatedAt,
+        });
       }
     }
 

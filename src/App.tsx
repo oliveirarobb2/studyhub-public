@@ -544,8 +544,24 @@ export default function App() {
     id: string,
     patch: { name: string; category: SpaceCategory; color: string; description: string }
   ) => {
+    const prevSpace = spaces.find((s) => s.id === id);
+    const nameChanged = prevSpace && prevSpace.name !== patch.name;
     setSpaces((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
     void db.spaces.update(id, patch);
+    if (nameChanged) {
+      // Invalidate noteSyncedAt so notes in this section refresh their frontmatter section name on Drive
+      const affectedNotes = items.filter((i) => i.spaceId === id && i.type === 'note');
+      if (affectedNotes.length > 0) {
+        setItems((prev) =>
+          prev.map((i) =>
+            i.spaceId === id && i.type === 'note' ? { ...i, noteSyncedAt: undefined } : i
+          )
+        );
+        void Promise.all(
+          affectedNotes.map((n) => db.items.update(n.id, { noteSyncedAt: undefined }))
+        );
+      }
+    }
     scheduleAutoSync(800);
   };
 
@@ -586,7 +602,15 @@ export default function App() {
     const affectedChildren = spaces.filter((s) => s.parentId === id);
 
     setItems((prev) =>
-      prev.map((i) => (i.spaceId === id ? { ...i, spaceId: nextItemSpaceId } : i))
+      prev.map((i) =>
+        i.spaceId === id
+          ? {
+              ...i,
+              spaceId: nextItemSpaceId,
+              ...(i.type === 'note' ? { noteSyncedAt: undefined } : {}),
+            }
+          : i
+      )
     );
     setSpaces((prev) =>
       prev
@@ -597,7 +621,12 @@ export default function App() {
 
     await Promise.all([
       db.spaces.delete(id),
-      ...affectedItems.map((i) => db.items.update(i.id, { spaceId: nextItemSpaceId })),
+      ...affectedItems.map((i) =>
+        db.items.update(i.id, {
+          spaceId: nextItemSpaceId,
+          ...(i.type === 'note' ? { noteSyncedAt: undefined } : {}),
+        })
+      ),
       ...affectedChildren.map((c) => db.spaces.update(c.id, { parentId })),
     ]);
     scheduleAutoSync(800);

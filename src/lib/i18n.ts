@@ -192,6 +192,9 @@ const TRANSLATIONS = {
     reSyncSchedule: 'Re-sync with AI',
     applyScheduleUpdate: 'Apply Updated Schedule',
     sourceFile: 'Source file',
+    loadingStudyHub: 'Loading StudyHub…',
+    syncingLibrary: 'Syncing your library with Google Drive…',
+    keepingDataSafe: 'Ensuring your notes and files are up to date before opening.',
   },
   pt: {
     searchPlaceholder: 'Buscar seções, notas, fórmulas, PDFs… (Ctrl+K)',
@@ -376,6 +379,9 @@ const TRANSLATIONS = {
     reSyncSchedule: 'Atualizar com IA',
     applyScheduleUpdate: 'Aplicar Cronograma Atualizado',
     sourceFile: 'Arquivo fonte',
+    loadingStudyHub: 'Carregando StudyHub…',
+    syncingLibrary: 'Sincronizando sua biblioteca com o Google Drive…',
+    keepingDataSafe: 'Garantindo que suas notas e arquivos estejam atualizados antes de abrir.',
   },
   es: {
     searchPlaceholder: 'Buscar secciones, notas, fórmulas, PDFs… (Ctrl+K)',
@@ -560,6 +566,9 @@ const TRANSLATIONS = {
     reSyncSchedule: 'Actualizar con IA',
     applyScheduleUpdate: 'Aplicar Cronograma Actualizado',
     sourceFile: 'Archivo fuente',
+    loadingStudyHub: 'Cargando StudyHub…',
+    syncingLibrary: 'Sincronizando tu biblioteca con Google Drive…',
+    keepingDataSafe: 'Asegurando que tus notas y archivos estén actualizados antes de abrir.',
   },
 } as const;
 

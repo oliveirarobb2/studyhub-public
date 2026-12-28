@@ -119,6 +119,8 @@ export default function App() {
   const [events, setEvents] = useState<StudyEvent[]>([]);
   const [pendingResyncItemId, setPendingResyncItemId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [hydrating, setHydrating] = useState(false);
+  const [hydrationMsg, setHydrationMsg] = useState<string | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [totpRequired, setTotpRequired] = useState(false);
@@ -409,52 +411,59 @@ export default function App() {
   };
 
   const hydrateFromDriveIfConnected = async () => {
-    if (IS_DEMO_MODE) {
-      await ensureSeedData();
-      await reloadData();
-      return;
-    }
-    const status = await checkServerDriveStatus();
-    setServerDriveConnected(status.connected);
-
-    const localItemCount = await db.items.count();
-
-    // Whenever permanent Drive OAuth is connected, ALWAYS pull the latest snapshot from Drive
-    // on startup — even if this browser has older cached data — so stale browsers never
-    // overwrite newer Drive changes on the first edit.
-    if (status.connected) {
-      const versionAtStart = dirtyVersionRef.current;
-      try {
-        setDriveSyncState('syncing');
-        syncStateRef.current = 'syncing';
-        const res = await restoreLibraryFromDrive(
-          '',
-          settingsRef.current.driveFolderName || 'StudyHub',
-          undefined,
-          () => dirtyVersionRef.current !== versionAtStart
-        );
-        if (res.aborted) {
-          setDriveSyncState('dirty');
-          syncStateRef.current = 'dirty';
-          await reloadData();
-          return;
-        }
-        localStorage.setItem('studyhub_drive_restored', 'true');
-        setDriveSyncState('idle');
-        syncStateRef.current = 'idle';
+    setHydrating(true);
+    try {
+      if (IS_DEMO_MODE) {
+        await ensureSeedData();
         await reloadData();
         return;
-      } catch {
-        // No index.json yet in Drive or offline — fall through safely without wiping anything
-        setDriveSyncState('idle');
-        syncStateRef.current = 'idle';
       }
-    }
+      setHydrationMsg(null);
+      const status = await checkServerDriveStatus();
+      setServerDriveConnected(status.connected);
 
-    if (!status.connected && localItemCount === 0) {
-      await ensureSeedData();
+      const localItemCount = await db.items.count();
+
+      // Whenever permanent Drive OAuth is connected, ALWAYS pull the latest snapshot from Drive
+      // on startup — even if this browser has older cached data — so stale browsers never
+      // overwrite newer Drive changes on the first edit.
+      if (status.connected) {
+        const versionAtStart = dirtyVersionRef.current;
+        try {
+          setDriveSyncState('syncing');
+          syncStateRef.current = 'syncing';
+          const res = await restoreLibraryFromDrive(
+            '',
+            settingsRef.current.driveFolderName || 'StudyHub',
+            (msg) => setHydrationMsg(msg),
+            () => dirtyVersionRef.current !== versionAtStart
+          );
+          if (res.aborted) {
+            setDriveSyncState('dirty');
+            syncStateRef.current = 'dirty';
+            await reloadData();
+            return;
+          }
+          localStorage.setItem('studyhub_drive_restored', 'true');
+          setDriveSyncState('idle');
+          syncStateRef.current = 'idle';
+          await reloadData();
+          return;
+        } catch {
+          // No index.json yet in Drive or offline — fall through safely without wiping anything
+          setDriveSyncState('idle');
+          syncStateRef.current = 'idle';
+        }
+      }
+
+      if (!status.connected && localItemCount === 0) {
+        await ensureSeedData();
+      }
+      await reloadData();
+    } finally {
+      setHydrating(false);
+      setHydrationMsg(null);
     }
-    await reloadData();
   };
 
   // Single-tab guard: prevent opening StudyHub in 2 tabs at once in the same browser
@@ -1312,10 +1321,35 @@ export default function App() {
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
       : spaces.find((s) => s.id === id);
 
-  if (!ready || !authChecked) {
+  if (!ready || !authChecked || hydrating) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-surface text-slate-400 text-sm">
-        Loading StudyHub…
+      <div className="h-screen w-screen flex items-center justify-center bg-surface p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-surface-border bg-surface-raised p-7 shadow-2xl text-center space-y-5">
+          <div className="flex flex-col items-center gap-2.5">
+            <div className="w-12 h-12 rounded-2xl bg-white border border-surface-border flex items-center justify-center shadow-lg">
+              <Layers className="w-7 h-7 text-black" strokeWidth={2.1} />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-slate-100 leading-tight">
+                StudyHub
+              </h1>
+              <p className="text-[11px] text-slate-400">your single source of truth</p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-surface-border bg-surface px-4 py-3.5 space-y-2">
+            <div className="flex items-center justify-center gap-2 text-xs font-medium text-slate-200">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-400 shrink-0" />
+              <span className="truncate">
+                {hydrationMsg ||
+                  (hydrating ? tr(lang, 'syncingLibrary') : tr(lang, 'loadingStudyHub'))}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              {tr(lang, 'keepingDataSafe')}
+            </p>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1351,6 +1385,7 @@ export default function App() {
       <LoginGate
         totpRequired={totpRequired}
         onSuccess={() => {
+          setHydrating(true);
           setNeedsLogin(false);
           void hydrateFromDriveIfConnected();
         }}

@@ -1,5 +1,7 @@
 # StudyHub
 
+🌐 **English** | [Português (BR)](README.pt-BR.md)
+
 **Your single source of truth for studying.**
 
 StudyHub is a self-hosted, distraction-free study workspace that brings together your **Markdown + LaTeX notes**, **handwriting canvases**, **PDFs**, **audio recordings**, **YouTube lectures**, **whiteboard photos**, and **web links** — backed by **your own Google Drive** and assisted by **Gemini**.

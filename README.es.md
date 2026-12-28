@@ -39,7 +39,7 @@ StudyHub es un espacio de estudio autoalojado y libre de distracciones que reún
   - **Exportación a PDF vectorial** conservando ecuaciones, sangrías y bordes de tablas.
 - **Calendario de Estudios + Planificador de Temario con IA:**
   - Calendario mensual accesible junto a la barra de búsqueda con creación/edición manual (`Estudio`, `Examen`, `Tarea`, `Repaso`), marcado de completados, filtro por sección y sincronización con Google Drive.
-  - **Plan con IA (Temario):** sube el archivo del temario (`PDF`, `Imagen`, `.txt`, `.md`) o pega el texto, elige el rango de fechas y los días disponibles, y Gemini distribuye automáticamente los temas y repasos en las fechas — con vista previa seleccionable antes de guardar.
+  - **Plan con IA (Temarios Vinculados y Re-sincronización Inteligente):** sube un nuevo temario (`PDF`, `Imagen`, `.txt`, `.md`) — guardado automáticamente en la sección y sincronizado con Google Drive — o elige un archivo ya guardado en StudyHub. Cada evento queda vinculado al archivo fuente (`sourceItemId`); si editas o reemplazas el temario después, StudyHub lo resalta y permite a Gemini actualizar las actividades pendientes preservando las ya completadas.
 - **Calculadora Científica Flotante + Graficador de Funciones:**
   - Ventana flotante arrastrable y redimensionable verticalmente con cambio `DEG`/`RAD`, cierre automático de paréntesis en funciones e historial clicable.
   - **Solucionador de Ecuaciones (`f(x) = 0`):** escribe cualquier expresión con `x` (ej.: `x^2 - 4`, `cos(x)`, `2x + 1 = 5`) para encontrar raíces reales y graficar automáticamente la curva con las raíces resaltadas en la pestaña **Gráfico**.

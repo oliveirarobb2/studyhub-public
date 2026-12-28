@@ -184,6 +184,14 @@ const TRANSLATIONS = {
     openBtn: 'Open',
     summarizeLink: 'Summarize with AI',
     summarizingLink: 'Summarizing…',
+    // Linked syllabus schedule sync
+    selectExistingFile: 'Or pick an existing file from StudyHub',
+    linkedSyllabi: 'Linked Syllabi',
+    syllabusModifiedBanner: 'This file is linked to your Study Calendar and was modified.',
+    updateScheduleWithAi: 'Update Schedule with AI',
+    reSyncSchedule: 'Re-sync with AI',
+    applyScheduleUpdate: 'Apply Updated Schedule',
+    sourceFile: 'Source file',
   },
   pt: {
     searchPlaceholder: 'Buscar seções, notas, fórmulas, PDFs… (Ctrl+K)',
@@ -360,6 +368,14 @@ const TRANSLATIONS = {
     openBtn: 'Abrir',
     summarizeLink: 'Resumir com IA',
     summarizingLink: 'Resumindo…',
+    // Linked syllabus schedule sync
+    selectExistingFile: 'Ou escolha um arquivo já salvo no StudyHub',
+    linkedSyllabi: 'Ementas Vinculadas',
+    syllabusModifiedBanner: 'Este arquivo está vinculado ao Calendário de Estudos e foi modificado.',
+    updateScheduleWithAi: 'Atualizar Cronograma com IA',
+    reSyncSchedule: 'Atualizar com IA',
+    applyScheduleUpdate: 'Aplicar Cronograma Atualizado',
+    sourceFile: 'Arquivo fonte',
   },
   es: {
     searchPlaceholder: 'Buscar secciones, notas, fórmulas, PDFs… (Ctrl+K)',
@@ -536,6 +552,14 @@ const TRANSLATIONS = {
     openBtn: 'Abrir',
     summarizeLink: 'Resumir con IA',
     summarizingLink: 'Resumiendo…',
+    // Linked syllabus schedule sync
+    selectExistingFile: 'O elige un archivo ya guardado en StudyHub',
+    linkedSyllabi: 'Temarios Vinculados',
+    syllabusModifiedBanner: 'Este archivo está vinculado al Calendario de Estudios y fue modificado.',
+    updateScheduleWithAi: 'Actualizar Cronograma con IA',
+    reSyncSchedule: 'Actualizar con IA',
+    applyScheduleUpdate: 'Aplicar Cronograma Actualizado',
+    sourceFile: 'Archivo fuente',
   },
 } as const;
 

@@ -117,6 +117,7 @@ export default function App() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [items, setItems] = useState<StudyItem[]>([]);
   const [events, setEvents] = useState<StudyEvent[]>([]);
+  const [pendingResyncItemId, setPendingResyncItemId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
@@ -1199,6 +1200,109 @@ export default function App() {
     scheduleAutoSync(800);
   };
 
+  const saveSyllabusFileAsItem = async (
+    file: File,
+    spaceId?: string
+  ): Promise<StudyItem> => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const targetSpaceId = spaceId || SKETCH_SPACE_ID;
+    const lower = file.name.toLowerCase();
+    const now = Date.now();
+    const title = file.name.replace(/\.[^.]+$/, '') || file.name;
+
+    if (lower.endsWith('.txt') || lower.endsWith('.md') || file.type.startsWith('text/')) {
+      const text = await file.text();
+      const item: StudyItem = {
+        id: uid('item'),
+        spaceId: targetSpaceId,
+        type: 'note',
+        title,
+        content: text,
+        tags: ['syllabus'],
+        pinned: false,
+        annotations: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.items.add(item);
+      setItems((prev) => [item, ...prev]);
+      scheduleAutoSync(800);
+      return item;
+    }
+
+    const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+    const mimeType = file.type || (isPdf ? 'application/pdf' : 'image/png');
+    const key = uid('file');
+    await db.files.put({
+      id: key,
+      blob: mimeType !== file.type ? new Blob([file], { type: mimeType }) : file,
+      name: file.name,
+      mimeType,
+      updatedAt: now,
+    });
+    const item: StudyItem = {
+      id: uid('item'),
+      spaceId: targetSpaceId,
+      type: isPdf ? 'pdf' : 'image',
+      title,
+      content: '',
+      tags: ['syllabus'],
+      pinned: false,
+      blobKey: key,
+      fileName: file.name,
+      mimeType,
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.items.add(item);
+    setItems((prev) => [item, ...prev]);
+    scheduleAutoSync(800);
+    return item;
+  };
+
+  const applySyllabusSchedule = async (
+    sourceItemId: string,
+    newEvents: Omit<StudyEvent, 'id' | 'createdAt'>[],
+    config: NonNullable<StudyItem['syllabusPlanConfig']>,
+    replacePending: boolean
+  ) => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const now = Date.now();
+
+    const toDeleteIds = replacePending
+      ? events
+          .filter((e) => e.sourceItemId === sourceItemId && !e.completed)
+          .map((e) => e.id)
+      : [];
+
+    const created: StudyEvent[] = newEvents.map((ev, idx) => ({
+      ...ev,
+      sourceItemId,
+      id: uid(`evt${idx}`),
+      createdAt: now + idx,
+    }));
+
+    setEvents((prev) => [
+      ...prev.filter((e) => !toDeleteIds.includes(e.id)),
+      ...created,
+    ]);
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === sourceItemId ? { ...it, syllabusPlanConfig: config } : it
+      )
+    );
+
+    await Promise.all([
+      ...(toDeleteIds.length > 0 ? [db.events.bulkDelete(toDeleteIds)] : []),
+      ...(created.length > 0 ? [db.events.bulkAdd(created)] : []),
+      db.items.update(sourceItemId, { syllabusPlanConfig: config }),
+    ]);
+    scheduleAutoSync(800);
+  };
+
   const spaceById = (id: string) =>
     id === SKETCH_SPACE_ID
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
@@ -2041,6 +2145,37 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Modified linked syllabus banner */}
+              {(() => {
+                const linkedCount = events.filter(
+                  (e) => e.sourceItemId === activeItem.id
+                ).length;
+                const lastSynced = activeItem.syllabusPlanConfig?.lastSyncedAt ?? 0;
+                if (linkedCount === 0 || lastSynced === 0 || activeItem.updatedAt <= lastSynced) {
+                  return null;
+                }
+                return (
+                  <div className="shrink-0 px-4 py-2 border-b border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-2 text-amber-200">
+                      <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                      {tr(lang, 'syllabusModifiedBanner')} ({linkedCount})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingResyncItemId(activeItem.id);
+                        setActiveItemId(null);
+                        setNav('calendar');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {tr(lang, 'updateScheduleWithAi')}
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* Body editor/viewer */}
               <div className="flex-1 min-h-0 overflow-hidden">
                 {activeItem.type === 'note' ? (
@@ -2081,16 +2216,24 @@ export default function App() {
             <CalendarView
               events={events}
               spaces={spaces}
+              items={items}
               flattenedSpaces={flattenSpaces()}
               settings={settings}
               language={lang}
+              initialResyncItemId={pendingResyncItemId}
+              onConsumeResyncItemId={() => setPendingResyncItemId(null)}
               onAddEvent={addCalendarEvent}
               onAddEventsBulk={addCalendarEventsBulk}
               onUpdateEvent={updateCalendarEvent}
               onDeleteEvent={deleteCalendarEvent}
+              onSaveSyllabusFile={saveSyllabusFileAsItem}
+              onApplySyllabusSchedule={applySyllabusSchedule}
               onOpenSpace={(spaceId) => {
                 setNav(spaceId);
                 setActiveItemId(null);
+              }}
+              onOpenItem={(itemId) => {
+                setActiveItemId(itemId);
               }}
             />
           ) : (

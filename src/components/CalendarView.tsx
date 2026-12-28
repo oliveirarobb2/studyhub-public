@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
   Check,
@@ -7,10 +7,12 @@ import {
   ChevronRight,
   Circle,
   Clock,
+  FileText,
   FileUp,
   Loader2,
   PenLine,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   X,
@@ -20,21 +22,34 @@ import type {
   Space,
   StudyEvent,
   StudyEventKind,
+  StudyItem,
 } from '../types';
+import { db } from '../db';
 import { askGemini } from '../lib/gemini';
 import { t, type AppLanguage } from '../lib/i18n';
 
 interface CalendarViewProps {
   events: StudyEvent[];
   spaces: Space[];
+  items: StudyItem[];
   flattenedSpaces: { space: Space; depth: number }[];
   settings: AppSettings;
   language: AppLanguage;
+  initialResyncItemId?: string | null;
+  onConsumeResyncItemId?: () => void;
   onAddEvent: (ev: Omit<StudyEvent, 'id' | 'createdAt'>) => Promise<void> | void;
   onAddEventsBulk: (evs: Omit<StudyEvent, 'id' | 'createdAt'>[]) => Promise<void> | void;
   onUpdateEvent: (id: string, patch: Partial<StudyEvent>) => Promise<void> | void;
   onDeleteEvent: (id: string) => Promise<void> | void;
+  onSaveSyllabusFile: (file: File, spaceId?: string) => Promise<StudyItem>;
+  onApplySyllabusSchedule: (
+    sourceItemId: string,
+    evs: Omit<StudyEvent, 'id' | 'createdAt'>[],
+    config: NonNullable<StudyItem['syllabusPlanConfig']>,
+    replacePending: boolean
+  ) => Promise<void> | void;
   onOpenSpace: (spaceId: string) => void;
+  onOpenItem: (itemId: string) => void;
 }
 
 const KIND_STYLES: Record<StudyEventKind, { badge: string; dot: string }> = {
@@ -101,14 +116,20 @@ interface DraftAiEvent {
 export const CalendarView: React.FC<CalendarViewProps> = ({
   events,
   spaces,
+  items,
   flattenedSpaces,
   settings,
   language,
+  initialResyncItemId,
+  onConsumeResyncItemId,
   onAddEvent,
   onAddEventsBulk,
   onUpdateEvent,
   onDeleteEvent,
+  onSaveSyllabusFile,
+  onApplySyllabusSchedule,
   onOpenSpace,
+  onOpenItem,
 }) => {
   const todayIso = useMemo(() => toIsoDate(new Date()), []);
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => {
@@ -130,6 +151,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   // AI Syllabus Planner modal state
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [selectedSourceItemId, setSelectedSourceItemId] = useState<string>('');
+  const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
   const [syllabusFileName, setSyllabusFileName] = useState<string | null>(null);
   const [syllabusDataUrl, setSyllabusDataUrl] = useState<string | null>(null);
   const [syllabusText, setSyllabusText] = useState('');
@@ -145,6 +168,103 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const locale = LOCALE_MAP[language] || 'en-US';
   const spaceById = (id?: string) => (id ? spaces.find((s) => s.id === id) : undefined);
+  const itemById = (id?: string) => (id ? items.find((i) => i.id === id) : undefined);
+
+  // Eligible StudyHub files that can serve as a syllabus (PDF, Image, Note)
+  const syllabusCandidateItems = useMemo(
+    () =>
+      items.filter(
+        (i) => i.type === 'pdf' || i.type === 'image' || i.type === 'note'
+      ),
+    [items]
+  );
+
+  // Linked syllabus files that currently have events in the calendar
+  const linkedSyllabi = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ev of events) {
+      if (ev.sourceItemId) {
+        counts.set(ev.sourceItemId, (counts.get(ev.sourceItemId) || 0) + 1);
+      }
+    }
+    const list: { item: StudyItem; count: number; isModified: boolean }[] = [];
+    for (const [itemId, count] of counts.entries()) {
+      const it = items.find((i) => i.id === itemId);
+      if (!it) continue;
+      const lastSynced = it.syllabusPlanConfig?.lastSyncedAt ?? 0;
+      const isModified = lastSynced > 0 && it.updatedAt > lastSynced;
+      list.push({ item: it, count, isModified });
+    }
+    return list;
+  }, [events, items]);
+
+  const loadExistingItemIntoPlanner = async (itemId: string) => {
+    setSelectedSourceItemId(itemId);
+    setPendingUploadFile(null);
+    setAiError(null);
+    setAiProposals([]);
+    const it = items.find((i) => i.id === itemId);
+    if (!it) {
+      setSyllabusFileName(null);
+      setSyllabusDataUrl(null);
+      setSyllabusText('');
+      return;
+    }
+
+    const cfg = it.syllabusPlanConfig;
+    if (cfg) {
+      setAiSpaceId(cfg.spaceId || (it.spaceId !== 'sketch' ? it.spaceId : ''));
+      setAiStartDate(cfg.startDate || todayIso);
+      setAiEndDate(cfg.endDate || addDaysIso(todayIso, 30));
+      setAiStudyDays(cfg.studyDays?.length ? cfg.studyDays : [1, 2, 3, 4, 5]);
+      setAiInstructions(cfg.instructions || '');
+    } else {
+      setAiSpaceId(it.spaceId !== 'sketch' ? it.spaceId : '');
+    }
+
+    if (it.type === 'note') {
+      setSyllabusFileName(it.title);
+      setSyllabusDataUrl(null);
+      setSyllabusText(it.content || '');
+      return;
+    }
+
+    if (it.blobKey) {
+      const stored = await db.files.get(it.blobKey);
+      if (stored?.blob) {
+        const mime =
+          it.mimeType ||
+          stored.mimeType ||
+          (it.type === 'pdf' ? 'application/pdf' : 'image/png');
+        const typedBlob =
+          stored.blob.type && stored.blob.type !== 'application/octet-stream'
+            ? stored.blob
+            : new Blob([stored.blob], { type: mime });
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            typeof reader.result === 'string'
+              ? resolve(reader.result)
+              : reject(new Error('Could not read file.'));
+          reader.onerror = () => reject(new Error('Could not read file.'));
+          reader.readAsDataURL(typedBlob);
+        });
+        setSyllabusFileName(it.fileName || it.title);
+        setSyllabusDataUrl(dataUrl);
+        setSyllabusText('');
+        return;
+      }
+    }
+    setAiError('Could not load the stored file locally.');
+  };
+
+  // Auto-open AI Planner when triggered from a modified file's banner in App.tsx
+  useEffect(() => {
+    if (!initialResyncItemId) return;
+    setAiModalOpen(true);
+    void loadExistingItemIntoPlanner(initialResyncItemId);
+    onConsumeResyncItemId?.();
+  }, [initialResyncItemId]);
 
   const kindLabel = (kind: StudyEventKind) => {
     switch (kind) {
@@ -286,6 +406,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const handleSyllabusFile = async (file: File) => {
     setAiError(null);
+    setSelectedSourceItemId('');
+    setPendingUploadFile(file);
     setSyllabusFileName(file.name);
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.txt') || lower.endsWith('.md') || file.type.startsWith('text/')) {
@@ -312,6 +434,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       setSyllabusDataUrl(dataUrl);
       return;
     }
+    setPendingUploadFile(null);
     setAiError('Unsupported file format. Please upload a PDF, image, TXT, or Markdown file.');
   };
 
@@ -325,9 +448,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     );
   };
 
+  const existingLinkedEvents = useMemo(
+    () =>
+      selectedSourceItemId
+        ? events.filter((e) => e.sourceItemId === selectedSourceItemId)
+        : [],
+    [events, selectedSourceItemId]
+  );
+  const isResyncMode = existingLinkedEvents.length > 0;
+
   const handleGenerateAiPlan = async () => {
     if (!syllabusDataUrl && !syllabusText.trim()) {
-      setAiError('Upload a syllabus file or paste the syllabus text first.');
+      setAiError('Upload a syllabus file, select an existing StudyHub file, or paste the syllabus text first.');
       return;
     }
     setAiLoading(true);
@@ -340,6 +472,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         .filter(Boolean)
         .join(', ');
       const linkedSpace = spaceById(aiSpaceId || undefined);
+
+      const completedEvents = existingLinkedEvents.filter((e) => e.completed);
+      const pendingEvents = existingLinkedEvents.filter((e) => !e.completed);
+
+      const resyncContext = isResyncMode
+        ? [
+            ``,
+            `IMPORTANT — THIS IS AN UPDATE TO AN EXISTING LINKED SCHEDULE:`,
+            completedEvents.length > 0
+              ? `Already COMPLETED sessions (DO NOT repeat these topics; they stay on the calendar automatically):\n${completedEvents
+                  .map((e) => `- ${e.date} [${e.kind}] ${e.title}`)
+                  .join('\n')}`
+              : '',
+            pendingEvents.length > 0
+              ? `Previous PENDING sessions (will be replaced by your updated schedule below):\n${pendingEvents
+                  .map((e) => `- ${e.date} [${e.kind}] ${e.title}`)
+                  .join('\n')}`
+              : '',
+            `Generate ONLY the updated remaining/pending events reflecting all changes in the updated syllabus.`,
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '';
 
       const prompt = [
         `You are an expert academic study planner.`,
@@ -354,6 +509,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         `5. Write titles and descriptions in the SAME language as the syllabus (or ${language.toUpperCase()} if unclear).`,
         linkedSpace ? `6. Course / Section name: "${linkedSpace.name}".` : '',
         aiInstructions.trim() ? `7. Extra user instructions: ${aiInstructions.trim()}` : '',
+        resyncContext,
       ]
         .filter(Boolean)
         .join('\n');
@@ -415,23 +571,50 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const chosen = aiProposals.filter((p) => p.selected);
     if (chosen.length === 0) return;
     const sp = spaceById(aiSpaceId || undefined);
-    await onAddEventsBulk(
-      chosen.map((p) => ({
-        date: p.date,
-        title: p.title,
-        description: p.description || undefined,
-        kind: p.kind,
-        spaceId: aiSpaceId || undefined,
-        color: sp?.color,
-        completed: false,
-        aiGenerated: true,
-      }))
-    );
+
+    // If user uploaded a new syllabus file, save it as a real StudyItem (and sync to Drive!)
+    let linkedItemId = selectedSourceItemId || undefined;
+    if (!linkedItemId && pendingUploadFile) {
+      const savedItem = await onSaveSyllabusFile(pendingUploadFile, aiSpaceId || undefined);
+      linkedItemId = savedItem.id;
+    }
+
+    const mappedEvents: Omit<StudyEvent, 'id' | 'createdAt'>[] = chosen.map((p) => ({
+      date: p.date,
+      title: p.title,
+      description: p.description || undefined,
+      kind: p.kind,
+      spaceId: aiSpaceId || undefined,
+      color: sp?.color,
+      completed: false,
+      aiGenerated: true,
+      ...(linkedItemId ? { sourceItemId: linkedItemId } : {}),
+    }));
+
+    if (linkedItemId) {
+      await onApplySyllabusSchedule(
+        linkedItemId,
+        mappedEvents,
+        {
+          spaceId: aiSpaceId || undefined,
+          startDate: aiStartDate,
+          endDate: aiEndDate,
+          studyDays: aiStudyDays,
+          instructions: aiInstructions.trim() || undefined,
+          lastSyncedAt: Date.now(),
+        },
+        isResyncMode
+      );
+    } else {
+      await onAddEventsBulk(mappedEvents);
+    }
+
     const firstDate = parseIsoDate(chosen[0].date);
     setViewMonth({ year: firstDate.getFullYear(), month: firstDate.getMonth() });
     setSelectedDate(chosen[0].date);
     setAiModalOpen(false);
     setAiProposals([]);
+    setPendingUploadFile(null);
   };
 
   const selectedAiCount = aiProposals.filter((p) => p.selected).length;
@@ -505,6 +688,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             onClick={() => {
               setAiError(null);
               setAiProposals([]);
+              setSelectedSourceItemId('');
+              setPendingUploadFile(null);
+              setSyllabusFileName(null);
+              setSyllabusDataUrl(null);
+              setSyllabusText('');
               setAiSpaceId(spaceFilter !== 'all' ? spaceFilter : '');
               setAiModalOpen(true);
             }}
@@ -515,6 +703,52 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Linked Syllabi bar (shows syllabus files connected to calendar schedules) */}
+      {linkedSyllabi.length > 0 && (
+        <div className="shrink-0 px-6 py-2 border-b border-surface-border bg-surface/60 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+            {t(language, 'linkedSyllabi')}:
+          </span>
+          {linkedSyllabi.map(({ item: srcItem, count, isModified }) => (
+            <div
+              key={srcItem.id}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs ${
+                isModified
+                  ? 'border-amber-500/50 bg-amber-500/10 text-amber-200'
+                  : 'border-surface-border bg-surface-raised text-slate-200'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => onOpenItem(srcItem.id)}
+                className="inline-flex items-center gap-1 hover:underline truncate max-w-[180px]"
+                title={srcItem.title}
+              >
+                <FileText className="w-3 h-3 shrink-0 text-indigo-400" />
+                <span className="truncate">{srcItem.title}</span>
+              </button>
+              <span className="text-[10px] font-mono text-slate-400">({count})</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiModalOpen(true);
+                  void loadExistingItemIntoPlanner(srcItem.id);
+                }}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium transition ${
+                  isModified
+                    ? 'bg-amber-500/25 text-amber-200 hover:bg-amber-500/35'
+                    : 'bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25'
+                }`}
+                title={t(language, 'updateScheduleWithAi')}
+              >
+                <RefreshCw className="w-2.5 h-2.5" />
+                {t(language, 'reSyncSchedule')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Main split: Monthly Grid + Selected Day Agenda */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -800,6 +1034,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {sp.name}
                             </button>
                           )}
+                          {ev.sourceItemId && itemById(ev.sourceItemId) && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenItem(ev.sourceItemId!)}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-raised border border-surface-border text-[10px] text-indigo-300 hover:border-indigo-500/50 transition max-w-[140px]"
+                              title={`${t(language, 'sourceFile')}: ${itemById(ev.sourceItemId)?.title}`}
+                            >
+                              <FileText className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate">{itemById(ev.sourceItemId)?.title}</span>
+                            </button>
+                          )}
                         </div>
 
                         {ev.description && (
@@ -889,6 +1134,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             onClick={() => {
                               setSyllabusFileName(null);
                               setSyllabusDataUrl(null);
+                              setPendingUploadFile(null);
+                              setSelectedSourceItemId('');
                             }}
                             className="text-slate-400 hover:text-rose-400"
                           >
@@ -897,6 +1144,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </span>
                       )}
                     </div>
+
+                    {syllabusCandidateItems.length > 0 && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] uppercase tracking-wider text-slate-400">
+                          {t(language, 'selectExistingFile')}
+                        </label>
+                        <select
+                          value={selectedSourceItemId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val) {
+                              void loadExistingItemIntoPlanner(val);
+                            } else {
+                              setSelectedSourceItemId('');
+                              setSyllabusFileName(null);
+                              setSyllabusDataUrl(null);
+                              setSyllabusText('');
+                            }
+                          }}
+                          className="w-full rounded-lg bg-surface border border-surface-border px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+                        >
+                          <option value="">—</option>
+                          {syllabusCandidateItems.map((it) => (
+                            <option key={it.id} value={it.id}>
+                              [{it.type.toUpperCase()}] {it.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <textarea
                       value={syllabusText}
@@ -1087,7 +1364,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 transition"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  {t(language, 'addSelectedToCalendar')} ({selectedAiCount})
+                  {isResyncMode
+                    ? t(language, 'applyScheduleUpdate')
+                    : t(language, 'addSelectedToCalendar')}{' '}
+                  ({selectedAiCount})
                 </button>
               )}
             </div>

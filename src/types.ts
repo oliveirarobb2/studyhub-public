@@ -72,6 +72,15 @@ export interface StudyItem {
   noteDriveFileId?: string;
   /** Last updatedAt timestamp synced to Drive for note .md mirror */
   noteSyncedAt?: number;
+  /** Saved calendar-plan config when this file is linked to an AI study schedule */
+  syllabusPlanConfig?: {
+    spaceId?: string;
+    startDate: string;
+    endDate: string;
+    studyDays: number[];
+    instructions?: string;
+    lastSyncedAt: number;
+  };
 }
 
 export interface StoredFile {
@@ -98,6 +107,8 @@ export interface StudyEvent {
   color?: string;
   completed: boolean;
   aiGenerated?: boolean;
+  /** Linked StudyItem ID (e.g. syllabus PDF/Image/Note that generated this event) */
+  sourceItemId?: string;
   createdAt: number;
 }
 

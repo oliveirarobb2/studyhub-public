@@ -39,7 +39,7 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
   - **Vector PDF export** preserving equations, paragraph indents, and table borders.
 - **Study Calendar & AI Syllabus Planner:**
   - Monthly study calendar accessible right next to the search bar with manual event creation/editing (`Study`, `Exam`, `Assignment`, `Review`), completion tracking, section filters, and Google Drive sync.
-  - **AI Plan from Syllabus:** upload a course syllabus (`PDF`, `Image`, `.txt`, `.md`) or paste its text, choose your date range and available study days, and let Gemini allocate topics and exam reviews across dates — with a checkbox preview before adding to the calendar.
+  - **AI Plan from Syllabus (Linked Files & Smart Re-Sync):** upload a new syllabus (`PDF`, `Image`, `.txt`, `.md`) — automatically saved in your section and synced to Google Drive — or pick an existing StudyHub file. Every generated event links back to its source file (`sourceItemId`); if you later edit or replace the syllabus file, StudyHub highlights it and lets Gemini update pending sessions while preserving already-completed tasks.
 - **Floating Scientific Calculator & Function Grapher:**
   - Draggable, vertically resizable floating window with `DEG`/`RAD` toggle, auto-closing function parentheses, and clickable history.
   - **Equation Root Solver (`f(x) = 0`):** type any expression with `x` (e.g. `x^2 - 4`, `cos(x)`, `2x + 1 = 5`) to compute real roots and automatically plot the curve with highlighted root markers on the **Graph** tab.

@@ -163,6 +163,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       blobKey: key,
       fileName: file.name,
       mimeType: file.type,
+      driveFileId: undefined,
       updatedAt: Date.now(),
     });
   };

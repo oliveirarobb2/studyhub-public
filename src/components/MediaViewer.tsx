@@ -29,6 +29,29 @@ interface MediaViewerProps {
   headerActionsContainer?: HTMLElement | null;
 }
 
+let ytApiPromise: Promise<any> | null = null;
+function loadYouTubeIframeApi(): Promise<any> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  const w = window as any;
+  if (w.YT?.Player) return Promise.resolve(w.YT);
+  if (ytApiPromise) return ytApiPromise;
+
+  ytApiPromise = new Promise((resolve) => {
+    const prevReady = w.onYouTubeIframeAPIReady;
+    w.onYouTubeIframeAPIReady = () => {
+      if (typeof prevReady === 'function') prevReady();
+      resolve(w.YT);
+    };
+    if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      document.head.appendChild(tag);
+    }
+  });
+  return ytApiPromise;
+}
+
 export const MediaViewer: React.FC<MediaViewerProps> = ({
   item,
   settings,
@@ -48,7 +71,17 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
   const [newNote, setNewNote] = useState('');
   const [newPage, setNewPage] = useState('');
   const [newTime, setNewTime] = useState('');
-  const [ytStart, setYtStart] = useState<number | null>(null);
+  const [ytCurrentSec, setYtCurrentSec] = useState<number>(0);
+
+  const ytHostRef = useRef<HTMLDivElement>(null);
+  const ytPlayerRef = useRef<any>(null);
+  const ytCurrentSecRef = useRef<number>(0);
+  const isEditingTimeRef = useRef<boolean>(false);
+  const manualTimeRef = useRef<boolean>(false);
+  const itemTitleRef = useRef(item.title);
+  itemTitleRef.current = item.title;
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
   const [annotationsWidth, setAnnotationsWidth] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('studyhub_annotations_width'));
@@ -177,8 +210,8 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       const current = audioRef.current?.currentTime ?? 0;
       ann.timestamp = newTime.trim() ? Number(newTime) : Math.floor(current);
     }
-    if (item.type === 'youtube' && newTime.trim()) {
-      ann.timestamp = parseTimeInput(newTime);
+    if (item.type === 'youtube') {
+      ann.timestamp = newTime.trim() ? parseTimeInput(newTime) : ytCurrentSecRef.current;
     }
     onUpdate({
       annotations: [...item.annotations, ann],
@@ -186,7 +219,8 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     });
     setNewNote('');
     setNewPage('');
-    setNewTime('');
+    manualTimeRef.current = false;
+    setNewTime(item.type === 'youtube' ? formatTimestamp(ytCurrentSecRef.current) : '');
   };
 
   const deleteAnnotation = (id: string) => {
@@ -201,7 +235,14 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       audioRef.current.currentTime = sec;
       audioRef.current.play().catch(() => {});
     } else if (item.type === 'youtube') {
-      setYtStart(sec);
+      ytCurrentSecRef.current = sec;
+      setYtCurrentSec(sec);
+      manualTimeRef.current = false;
+      setNewTime(formatTimestamp(sec));
+      if (ytPlayerRef.current?.seekTo) {
+        ytPlayerRef.current.seekTo(sec, true);
+        ytPlayerRef.current.playVideo?.();
+      }
     }
   };
 
@@ -454,6 +495,111 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
   const lang = settings.language || 'en';
   const ytId = item.type === 'youtube' ? extractYouTubeId(item.url || '') : null;
 
+  // Mount YouTube IFrame Player API so timestamp tracks live playback & pause/seek cleanly
+  useEffect(() => {
+    if (item.type !== 'youtube' || !ytId) {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        ytPlayerRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer: number | null = null;
+    ytCurrentSecRef.current = 0;
+    setYtCurrentSec(0);
+    manualTimeRef.current = false;
+
+    const syncPlayerTime = (player: any, force = false) => {
+      try {
+        if (typeof player?.getCurrentTime !== 'function') return;
+        const sec = Math.max(0, Math.floor(player.getCurrentTime() || 0));
+        if (sec !== ytCurrentSecRef.current || force) {
+          ytCurrentSecRef.current = sec;
+          setYtCurrentSec(sec);
+          if (!isEditingTimeRef.current && !manualTimeRef.current) {
+            setNewTime(formatTimestamp(sec));
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const syncVideoTitle = (player: any) => {
+      try {
+        const vidTitle = player?.getVideoData?.()?.title?.trim();
+        const curTitle = (itemTitleRef.current || '').trim();
+        if (vidTitle && (!curTitle || /^untitled\b/i.test(curTitle))) {
+          onUpdateRef.current({ title: vidTitle, updatedAt: Date.now() });
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    loadYouTubeIframeApi()
+      .then((YT) => {
+        if (cancelled || !ytHostRef.current) return;
+        ytHostRef.current.innerHTML = '';
+        const mountEl = document.createElement('div');
+        mountEl.className = 'w-full h-full';
+        ytHostRef.current.appendChild(mountEl);
+
+        const player = new YT.Player(mountEl, {
+          videoId: ytId,
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            rel: 0,
+            modestbranding: 1,
+            origin: window.location.origin,
+          },
+          events: {
+            onReady: (ev: any) => {
+              if (cancelled) return;
+              syncVideoTitle(ev.target);
+              syncPlayerTime(ev.target, true);
+              pollTimer = window.setInterval(() => {
+                syncPlayerTime(ev.target);
+              }, 500);
+            },
+            onStateChange: (ev: any) => {
+              if (cancelled) return;
+              // State 1 = PLAYING -> resume automatic tracking if user had edited time manually
+              if (ev.data === 1) {
+                manualTimeRef.current = false;
+                syncVideoTitle(ev.target);
+              }
+              syncPlayerTime(ev.target, true);
+            },
+          },
+        });
+        ytPlayerRef.current = player;
+      })
+      .catch(() => {
+        // ignore API load error
+      });
+
+    return () => {
+      cancelled = true;
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        ytPlayerRef.current = null;
+      }
+    };
+  }, [item.type, ytId]);
+
   const pdfHeaderActions =
     item.type === 'pdf' ? (
       <>
@@ -668,18 +814,10 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               )}
             </div>
             {ytId ? (
-              <div className="flex-1 min-h-[280px] rounded-xl overflow-hidden border border-surface-border bg-black">
-                <iframe
-                  key={`${ytId}_${ytStart ?? 0}`}
-                  src={`https://www.youtube.com/embed/${ytId}${
-                    ytStart !== null ? `?start=${ytStart}&autoplay=1` : ''
-                  }`}
-                  title={item.title}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                  className="w-full h-full border-0"
-                />
-              </div>
+              <div
+                ref={ytHostRef}
+                className="flex-1 min-h-[280px] rounded-xl overflow-hidden border border-surface-border bg-black"
+              />
             ) : (
               <div className="flex-1 flex items-center justify-center rounded-xl border border-dashed border-surface-border text-slate-500 text-sm">
                 Paste a valid YouTube link above to embed the lecture player.
@@ -868,13 +1006,38 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               />
             )}
             {(item.type === 'youtube' || item.type === 'audio') && (
-              <input
-                type="text"
-                value={newTime}
-                onChange={(e) => setNewTime(e.target.value)}
-                placeholder={item.type === 'audio' ? 'Auto or 90' : 'mm:ss'}
-                className="w-24 rounded-md bg-surface border border-surface-border px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newTime}
+                  onFocus={() => {
+                    isEditingTimeRef.current = true;
+                  }}
+                  onBlur={() => {
+                    isEditingTimeRef.current = false;
+                  }}
+                  onChange={(e) => {
+                    manualTimeRef.current = true;
+                    setNewTime(e.target.value);
+                  }}
+                  placeholder={item.type === 'audio' ? 'Auto or 90' : 'mm:ss'}
+                  className="w-24 rounded-md bg-surface border border-surface-border px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+                {item.type === 'youtube' && ytId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      manualTimeRef.current = false;
+                      setNewTime(formatTimestamp(ytCurrentSec));
+                    }}
+                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] font-mono bg-surface border border-surface-border text-emerald-300 hover:border-emerald-500/40 transition"
+                    title="Sync timestamp with current video position"
+                  >
+                    <Clock className="w-2.5 h-2.5" />
+                    {formatTimestamp(ytCurrentSec)}
+                  </button>
+                )}
+              </div>
             )}
           </div>
           <textarea

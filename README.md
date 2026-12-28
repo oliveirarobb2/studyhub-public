@@ -50,7 +50,7 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
   - Drag-and-drop upload for PDFs, audio (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), images, and `.md`/`.txt` notes, plus a **resizable Annotations & Notes panel** on all media views.
   - **PDFs:** embedded viewer with page-numbered annotations (`p.12`), **Open in Window** for distraction-free reading in a separate window, and native Gemini PDF reading.
   - **Audio:** live mic recorder, upload, playback with clickable timestamp annotations, and one-click **verbatim transcription** straight into the searchable **Transcription** box.
-  - **YouTube:** embedded player with clickable `mm:ss` timestamp annotations (mirrored as `.md` in Drive `notes/`).
+  - **YouTube:** embedded YouTube IFrame Player with **live timestamp tracking** (auto-follows playback/pause), instant `seekTo` jumps, automatic video title fill, and clickable `mm:ss` annotations (mirrored as `.md` in Drive `notes/`).
   - **Web Links:** automatic title detection from URL/page metadata, one-click concise **AI summary** (auto-refining the title and replacing notes), and one-click **Create Note** (also mirrored as `.md` in Drive `notes/`).
   - **Images / Whiteboards:** full-size viewer + one-click **Download** and **Extract Text / LaTeX**.
 - **Themes & Languages:**

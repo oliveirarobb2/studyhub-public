@@ -242,8 +242,13 @@
 }
 
 [data-theme='gray'] .text-slate-500,
-[data-theme='gray'] .text-neutral-500 {
+[data-theme='gray'] .text-neutral-500,
+[data-theme='gray'] .text-slate-600 {
   color: #a1a8b5;
+}
+
+[data-theme='gray'] .placeholder-slate-500::placeholder {
+  color: #9ca3af;
 }
 
 [data-theme='gray'] .markdown-preview h2 {
@@ -310,6 +315,8 @@
   color: #94a3b8;
 }
 
+[data-theme='light'] .text-indigo-50,
+[data-theme='light'] .text-indigo-100,
 [data-theme='light'] .text-indigo-200,
 [data-theme='light'] .text-indigo-300 {
   color: #3730a3;
@@ -324,6 +331,8 @@
   color: #be123c;
 }
 
+[data-theme='light'] .text-emerald-100,
+[data-theme='light'] .text-emerald-200,
 [data-theme='light'] .text-emerald-300 {
   color: #047857;
 }
@@ -333,12 +342,25 @@
   color: #b45309;
 }
 
+[data-theme='light'] .text-sky-200,
 [data-theme='light'] .text-sky-300 {
   color: #0369a1;
 }
 
 [data-theme='light'] .text-red-300 {
   color: #b91c1c;
+}
+
+[data-theme='light'] .hover\:text-emerald-200:hover {
+  color: #065f46;
+}
+
+[data-theme='light'] .hover\:text-sky-200:hover {
+  color: #075985;
+}
+
+[data-theme='light'] .hover\:text-rose-300:hover {
+  color: #9f1239;
 }
 
 [data-theme='light'] .hover\:text-white:hover {

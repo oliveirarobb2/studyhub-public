@@ -50,7 +50,7 @@ StudyHub es un espacio de estudio autoalojado y libre de distracciones que reún
   - Carga arrastrando y soltando para PDFs, audios (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), imágenes y notas `.md`/`.txt`, además de un **panel lateral de Anotaciones y Notas redimensionable**.
   - **PDFs:** visor integrado con anotaciones por página (`p.12`), botón **Abrir en Ventana** para lectura cómoda en ventana separada y lectura nativa por Gemini.
   - **Audio:** grabación en vivo desde el micrófono, subida, reproducción con timestamps clicables y **transcripción literal** en un clic directo al cuadro buscable de **Transcripción**.
-  - **YouTube:** reproductor integrado con anotaciones clicables en formato `mm:ss` (copia en `.md` dentro de `notes/` en Drive).
+  - **YouTube:** reproductor integrado con la YouTube IFrame API, **seguimiento en vivo del tiempo** (acompaña reproducción y pausa automáticamente), salto instantáneo (`seekTo`), título automático del video y anotaciones `mm:ss` clicables (copia en `.md` dentro de `notes/` en Drive).
   - **Enlaces Web:** título automático desde la URL/página, **resumen conciso con IA** en un clic (refinando el título y reemplazando las notas) y botón **Crear Nota** (también con copia en `.md` dentro de `notes/` en Drive).
   - **Imágenes / Pizarras:** visor a tamaño completo + **Descargar** y **Extraer Texto / LaTeX** en un clic.
 - **Temas e Idiomas:**

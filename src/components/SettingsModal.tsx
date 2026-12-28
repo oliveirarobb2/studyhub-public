@@ -4,6 +4,7 @@ import {
   Cloud,
   CloudDownload,
   Download,
+  Globe,
   Loader2,
   Sparkles,
   Upload,
@@ -12,6 +13,11 @@ import {
 import type { AppSettings } from '../types';
 import { db, exportLibraryIndex, resetDemoData } from '../db';
 import { IS_DEMO_MODE } from '../lib/demo';
+import {
+  LANGUAGE_LABELS,
+  t,
+  type AppLanguage,
+} from '../lib/i18n';
 import {
   checkServerDriveStatus,
   restoreLibraryFromDrive,
@@ -43,16 +49,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const importRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open && !IS_DEMO_MODE) {
-      void checkServerDriveStatus().then(setServerDrive);
+    if (open) {
+      setDraft(settings);
+      if (!IS_DEMO_MODE) {
+        void checkServerDriveStatus().then(setServerDrive);
+      }
     }
-  }, [open]);
+  }, [open, settings]);
 
   if (!open) return null;
 
+  const lang: AppLanguage = draft.language || 'en';
+
   const handleSave = () => {
     onSaveSettings(draft);
-    setStatus({ kind: 'ok', text: 'Settings saved.' });
+    setStatus({ kind: 'ok', text: t(lang, 'settingsSaved') });
+  };
+
+  const handleLanguageChange = (nextLang: AppLanguage) => {
+    const updated: AppSettings = { ...draft, language: nextLang };
+    setDraft(updated);
+    onSaveSettings(updated);
   };
 
   const handleSyncDrive = async () => {
@@ -146,7 +163,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="w-full max-w-xl rounded-2xl border border-surface-border bg-surface-raised shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-surface-border">
           <h2 className="text-base font-semibold text-slate-100">
-            {IS_DEMO_MODE ? 'Demo Settings (Sandbox)' : 'Settings & Google Drive'}
+            {IS_DEMO_MODE ? t(lang, 'demoSettingsTitle') : t(lang, 'settingsTitle')}
           </h2>
           <button
             type="button"
@@ -158,6 +175,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="p-5 space-y-6 max-h-[75vh] overflow-y-auto">
+          {/* Language section */}
+          <section className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-semibold text-slate-100">{t(lang, 'language')}</h3>
+            </div>
+            <p className="text-xs text-slate-400">{t(lang, 'languageDesc')}</p>
+            <div className="grid grid-cols-3 gap-2">
+              {(['en', 'pt', 'es'] as AppLanguage[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleLanguageChange(code)}
+                  className={`py-2 px-3 rounded-lg text-xs font-medium border transition ${
+                    lang === code
+                      ? 'bg-indigo-500 border-indigo-500 text-white shadow-sm'
+                      : 'bg-surface border-surface-border text-slate-300 hover:text-white hover:border-indigo-500/40'
+                  }`}
+                >
+                  {LANGUAGE_LABELS[code]}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <hr className="border-surface-border" />
           {IS_DEMO_MODE ? (
             <section className="space-y-3">
               <div className="flex items-center gap-2">
@@ -271,7 +314,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ) : (
                   <Cloud className="w-3.5 h-3.5" />
                 )}
-                Sync to Drive
+                {t(lang, 'syncToDrive')}
               </button>
               <button
                 type="button"
@@ -285,7 +328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ) : (
                   <CloudDownload className="w-3.5 h-3.5" />
                 )}
-                Restore from Drive
+                {t(lang, 'restoreFromDrive')}
               </button>
               <button
                 type="button"
@@ -293,7 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export JSON
+                {t(lang, 'exportJson')}
               </button>
               <button
                 type="button"
@@ -301,7 +344,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-surface-hover border border-surface-border text-slate-200 hover:text-white"
               >
                 <Upload className="w-3.5 h-3.5" />
-                Import JSON
+                {t(lang, 'importJson')}
               </button>
               <input
                 ref={importRef}
@@ -422,14 +465,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={onClose}
             className="px-3.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-surface-hover"
           >
-            Close
+            {t(lang, 'close')}
           </button>
           <button
             type="button"
             onClick={handleSave}
             className="px-4 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white"
           >
-            Save Settings
+            {t(lang, 'saveSettings')}
           </button>
         </div>
       </div>

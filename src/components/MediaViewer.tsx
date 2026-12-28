@@ -16,6 +16,7 @@ import type { Annotation, AppSettings, StudyItem } from '../types';
 import { db, uid } from '../db';
 import { askGemini } from '../lib/gemini';
 import { extractYouTubeId, formatTimestamp } from '../lib/markdown';
+import { t } from '../lib/i18n';
 
 interface MediaViewerProps {
   item: StudyItem;
@@ -334,6 +335,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     }
   };
 
+  const lang = settings.language || 'en';
   const ytId = item.type === 'youtube' ? extractYouTubeId(item.url || '') : null;
 
   const pdfHeaderActions =
@@ -344,20 +346,20 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
             type="button"
             onClick={handleOpenPdfWindow}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
-            title="Open PDF in a separate window"
+            title={t(lang, 'openInWindow')}
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            Open in Window
+            {t(lang, 'openInWindow')}
           </button>
         )}
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30 transition"
-          title={item.fileName || 'Upload PDF'}
+          title={item.fileName || t(lang, 'uploadPdf')}
         >
           <FileUp className="w-3.5 h-3.5" />
-          {item.fileName ? 'Replace PDF' : 'Upload PDF'}
+          {item.fileName ? t(lang, 'replacePdf') : t(lang, 'uploadPdf')}
         </button>
       </>
     ) : null;
@@ -373,16 +375,16 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30 transition"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Extract Text / LaTeX
+              {t(lang, 'extractText')}
             </button>
             <button
               type="button"
               onClick={handleImageDownload}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface border border-surface-border text-slate-200 hover:text-white hover:border-indigo-500/40 transition"
-              title="Download image"
+              title={t(lang, 'download')}
             >
               <Download className="w-3.5 h-3.5" />
-              Download
+              {t(lang, 'download')}
             </button>
           </>
         )}
@@ -390,10 +392,10 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-surface border border-surface-border text-slate-200 hover:text-white transition"
-          title={item.fileName || 'Upload Photo'}
+          title={item.fileName || t(lang, 'uploadPhoto')}
         >
           <FileUp className="w-3.5 h-3.5" />
-          {blobUrl ? 'Replace' : 'Upload Photo'}
+          {blobUrl ? t(lang, 'replace') : t(lang, 'uploadPhoto')}
         </button>
       </>
     ) : null;
@@ -648,7 +650,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       >
         <div className="px-3.5 py-2.5 border-b border-surface-border">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Annotations & Notes
+            {t(lang, 'annotationsNotes')}
           </h4>
         </div>
 
@@ -734,7 +736,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
             className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add Annotation
+            {t(lang, 'addAnnotation')}
           </button>
         </div>
       </aside>

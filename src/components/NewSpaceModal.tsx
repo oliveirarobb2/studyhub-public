@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { FolderUp, Trash2, X } from 'lucide-react';
-import type { Space, SpaceCategory } from '../types';
-import { SPACE_CATEGORY_META } from '../types';
+import type { CategoryGroup, Space, SpaceCategory } from '../types';
+import { DEFAULT_CATEGORIES } from '../types';
+import { t, type AppLanguage } from '../lib/i18n';
 
 export type DeleteSpaceMode = 'move-up' | 'delete-all';
 
 interface NewSpaceModalProps {
   open: boolean;
+  language?: AppLanguage;
+  categories?: CategoryGroup[];
   defaultCategory?: SpaceCategory;
   editingSpace?: Space | null;
   parentSpace?: Space | null;
@@ -32,6 +35,8 @@ const COLORS = ['#6366f1', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'
 
 export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
   open,
+  language = 'en',
+  categories = DEFAULT_CATEGORIES,
   defaultCategory = 'class',
   editingSpace = null,
   parentSpace = null,
@@ -43,9 +48,13 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
   onUpdate,
   onDelete,
 }) => {
+  const catList = categories.length > 0 ? categories : DEFAULT_CATEGORIES;
+  const accentFor = (catId: string) =>
+    catList.find((c) => c.id === catId)?.accent || COLORS[0];
+
   const [name, setName] = useState('');
   const [category, setCategory] = useState<SpaceCategory>(defaultCategory);
-  const [color, setColor] = useState(SPACE_CATEGORY_META[defaultCategory].accent);
+  const [color, setColor] = useState(accentFor(defaultCategory));
   const [description, setDescription] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -66,9 +75,12 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
       setColor(parentSpace.color);
       setDescription('');
     } else {
+      const validCat = catList.some((c) => c.id === defaultCategory)
+        ? defaultCategory
+        : catList[0].id;
       setName('');
-      setCategory(defaultCategory);
-      setColor(SPACE_CATEGORY_META[defaultCategory].accent);
+      setCategory(validCat);
+      setColor(accentFor(validCat));
       setDescription('');
     }
   }, [open, editingSpace, parentSpace, defaultCategory]);
@@ -246,11 +258,11 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
             <h2 className="text-sm font-semibold text-slate-100">
               {isEditing
                 ? isSubsection
-                  ? 'Edit Subsection'
-                  : 'Edit Space'
+                  ? t(language, 'editSubsection')
+                  : t(language, 'editSpace')
                 : parentSpace
-                ? 'New Subsection'
-                : 'Create New Space'}
+                ? t(language, 'newSubsection')
+                : t(language, 'newSpace')}
             </h2>
             {parentSpace && !isEditing && (
               <p className="text-[11px] text-slate-400 mt-0.5">
@@ -269,24 +281,25 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
 
         <div className="p-5 space-y-4">
           {!isSubsection && (
-            <div className="grid grid-cols-3 gap-1.5 bg-surface p-1 rounded-lg border border-surface-border">
-              {(['class', 'topic', 'project'] as SpaceCategory[]).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => {
-                    setCategory(cat);
-                    if (!isEditing) setColor(SPACE_CATEGORY_META[cat].accent);
-                  }}
-                  className={`py-1.5 rounded-md text-xs font-medium transition ${
-                    category === cat
-                      ? 'bg-indigo-500 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {SPACE_CATEGORY_META[cat].label}
-                </button>
-              ))}
+            <div className="space-y-1">
+              <label className="text-[11px] uppercase tracking-wider text-slate-400">
+                {t(language, 'categoryName')}
+              </label>
+              <select
+                value={category}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setCategory(nextCat);
+                  if (!isEditing) setColor(accentFor(nextCat));
+                }}
+                className="w-full rounded-lg bg-surface border border-surface-border px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+              >
+                {catList.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.plural}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
@@ -356,14 +369,18 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
               onClick={onClose}
               className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-surface-hover"
             >
-              Cancel
+              {t(language, 'cancel')}
             </button>
             <button
               type="submit"
               disabled={!name.trim()}
               className="px-4 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white"
             >
-              {isEditing ? 'Save Changes' : parentSpace ? 'Create Subsection' : 'Create Space'}
+              {isEditing
+                ? t(language, 'saveChanges')
+                : parentSpace
+                ? t(language, 'createSubsection')
+                : t(language, 'createSpace')}
             </button>
           </div>
         </div>

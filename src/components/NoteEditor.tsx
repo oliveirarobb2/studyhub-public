@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Columns, Download, ExternalLink, Eye, IndentIncrease, PenLine, Sigma } from 'lucide-react';
 import { renderMarkdownWithMath } from '../lib/markdown';
 import { exportNoteToPdf } from '../lib/exportPdf';
+import { t, type AppLanguage } from '../lib/i18n';
 
 interface NoteEditorProps {
   itemId: string;
   title: string;
   spaceName?: string;
+  language?: AppLanguage;
   value: string;
   onChange: (next: string) => void;
   onWikiLinkClick: (title: string) => void;
@@ -29,6 +31,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   itemId,
   title,
   spaceName,
+  language = 'en',
   value,
   onChange,
   onWikiLinkClick,
@@ -294,7 +297,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             title="Open live full-size preview in a new browser tab"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            Open Tab
+            {t(language, 'openTab')}
           </button>
 
           <button
@@ -325,15 +328,15 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             title="Toggle first-line paragraph indentation in preview"
           >
             <IndentIncrease className="w-3.5 h-3.5" />
-            Indent
+            {t(language, 'indent')}
           </button>
 
           <div className="inline-flex rounded-lg bg-surface p-0.5 border border-surface-border">
           {(
             [
-              { id: 'write', icon: PenLine, label: 'Write' },
-              { id: 'split', icon: Columns, label: 'Split' },
-              { id: 'preview', icon: Eye, label: 'Preview' },
+              { id: 'write', icon: PenLine, label: t(language, 'write') },
+              { id: 'split', icon: Columns, label: t(language, 'split') },
+              { id: 'preview', icon: Eye, label: t(language, 'preview') },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookMarked,
+  Calculator,
   Cloud,
   Contrast,
   FileText,
@@ -33,12 +34,15 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  CategoryGroup,
+  CategoryIconKey,
   ItemType,
   Space,
   SpaceCategory,
   StudyItem,
 } from './types';
-import { ITEM_TYPE_LABELS, SPACE_CATEGORY_META } from './types';
+import { DEFAULT_CATEGORIES, ITEM_TYPE_LABELS } from './types';
+import { t as tr } from './lib/i18n';
 import {
   db,
   ensureSeedData,
@@ -52,6 +56,12 @@ import { MediaViewer } from './components/MediaViewer';
 import { GeminiDrawer } from './components/GeminiDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { NewSpaceModal, type DeleteSpaceMode } from './components/NewSpaceModal';
+import {
+  CATEGORY_ICON_MAP,
+  CategoryModal,
+  type DeleteCategoryMode,
+} from './components/CategoryModal';
+import { CalculatorWidget, type CalcHistoryEntry } from './components/CalculatorWidget';
 import { LoginGate } from './components/LoginGate';
 import { IS_DEMO_MODE } from './lib/demo';
 import {
@@ -194,13 +204,16 @@ export default function App() {
     window.addEventListener('blur', cleanup);
   };
 
-  const [expandedCats, setExpandedCats] = useState<Record<SpaceCategory, boolean>>({
+  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({
     class: true,
     topic: true,
     project: true,
   });
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<CategoryGroup | null>(null);
 
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [calcOpen, setCalcOpen] = useState(false);
   const [geminiOpen, setGeminiOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(() => {
@@ -216,6 +229,19 @@ export default function App() {
   const [editingSpace, setEditingSpace] = useState<Space | null>(null);
   const [parentForNewSpace, setParentForNewSpace] = useState<Space | null>(null);
   const [expandedSpaces, setExpandedSpaces] = useState<Record<string, boolean>>({});
+  const [sidebarDrag, setSidebarDrag] = useState<{
+    kind: 'category' | 'space';
+    id: string;
+  } | null>(null);
+  const sidebarDragRef = useRef<{
+    kind: 'category' | 'space';
+    id: string;
+  } | null>(null);
+  const [sidebarDrop, setSidebarDrop] = useState<{
+    kind: 'category' | 'space';
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -268,8 +294,9 @@ export default function App() {
         { allowCleanup }
       );
       localStorage.setItem('studyhub_drive_restored', 'true');
+      const latest = settingsRef.current;
       const next: AppSettings = {
-        ...current,
+        ...latest,
         driveFolderId: folderId,
         lastSyncedAt: Date.now(),
       };
@@ -329,7 +356,7 @@ export default function App() {
   }, []);
 
   const modalOpenRef = useRef(false);
-  modalOpenRef.current = newSpaceOpen || settingsOpen;
+  modalOpenRef.current = newSpaceOpen || settingsOpen || categoryModalOpen;
 
   // Keep separate tabs / devices in sync:
   // whenever you switch back to this tab with no unsynced local edits, pull latest from Drive.
@@ -364,13 +391,17 @@ export default function App() {
     };
   }, []);
 
+  const sortSpaces = (list: Space[]): Space[] =>
+    [...list].sort((a, b) => (a.order ?? a.createdAt) - (b.order ?? b.createdAt));
+
   const reloadData = async () => {
     const [sp, it] = await Promise.all([
       db.spaces.orderBy('createdAt').toArray(),
       db.items.orderBy('updatedAt').reverse().toArray(),
     ]);
-    setSpaces(sp);
+    setSpaces(sortSpaces(sp));
     setItems(it);
+    setSettings(loadSettings());
   };
 
   const hydrateFromDriveIfConnected = async () => {
@@ -547,6 +578,16 @@ export default function App() {
     });
   }, [items, nav, typeFilter, searchQuery]);
 
+  const lang = settings.language || 'en';
+  const categories: CategoryGroup[] = useMemo(
+    () =>
+      settings.categories && settings.categories.length > 0
+        ? settings.categories
+        : DEFAULT_CATEGORIES,
+    [settings.categories]
+  );
+  const categoryById = (id: string) => categories.find((c) => c.id === id);
+
   const matchingSpaces = useMemo(() => {
     const raw = searchQuery.trim();
     if (!raw) return [];
@@ -557,12 +598,11 @@ export default function App() {
         .toLowerCase();
     const q = norm(raw);
     return spaces.filter((sp) => {
-      const hay = norm(
-        [sp.name, sp.description || '', SPACE_CATEGORY_META[sp.category].label].join(' ')
-      );
+      const catLabel = categoryById(sp.category)?.label || sp.category;
+      const hay = norm([sp.name, sp.description || '', catLabel].join(' '));
       return hay.includes(q);
     });
-  }, [spaces, searchQuery]);
+  }, [spaces, searchQuery, categories]);
 
   const openSpaceFromSearch = (sp: Space) => {
     // Expand category and all ancestor spaces so the target is visible in the sidebar
@@ -587,6 +627,138 @@ export default function App() {
     saveSettings(next);
   };
 
+  const createCategory = (name: string, accent: string, icon: CategoryIconKey) => {
+    const newCat: CategoryGroup = {
+      id: uid('cat'),
+      label: name,
+      plural: name,
+      accent,
+      icon,
+    };
+    const nextCats = [...categories, newCat];
+    updateSettings({ ...settings, categories: nextCats });
+    setExpandedCats((prev) => ({ ...prev, [newCat.id]: true }));
+    scheduleAutoSync(800);
+  };
+
+  const updateCategory = (
+    id: string,
+    patch: { label: string; plural: string; accent: string; icon: CategoryIconKey }
+  ) => {
+    const nextCats = categories.map((c) => (c.id === id ? { ...c, ...patch } : c));
+    updateSettings({ ...settings, categories: nextCats });
+    scheduleAutoSync(800);
+  };
+
+  const deleteCategory = async (
+    id: string,
+    mode: DeleteCategoryMode,
+    moveToCategoryId?: string
+  ) => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const nextCats = categories.filter((c) => c.id !== id);
+    const affectedSpaces = spaces.filter((s) => s.category === id);
+
+    if (mode === 'move' && moveToCategoryId) {
+      setSpaces((prev) =>
+        prev.map((s) => (s.category === id ? { ...s, category: moveToCategoryId } : s))
+      );
+      await Promise.all(
+        affectedSpaces.map((s) => db.spaces.update(s.id, { category: moveToCategoryId }))
+      );
+    } else {
+      const spaceIdsToDelete = new Set(affectedSpaces.map((s) => s.id));
+      const itemsToDelete = items.filter((i) => spaceIdsToDelete.has(i.spaceId));
+      const itemIdsToDelete = new Set(itemsToDelete.map((i) => i.id));
+      const blobKeysToDelete = itemsToDelete
+        .map((i) => i.blobKey)
+        .filter((k): k is string => Boolean(k));
+
+      setSpaces((prev) => prev.filter((s) => !spaceIdsToDelete.has(s.id)));
+      setItems((prev) => prev.filter((i) => !itemIdsToDelete.has(i.id)));
+      if (spaceIdsToDelete.has(nav)) setNav('all');
+      if (activeItemId && itemIdsToDelete.has(activeItemId)) setActiveItemId(null);
+
+      await Promise.all([
+        ...(spaceIdsToDelete.size > 0
+          ? [db.spaces.bulkDelete(Array.from(spaceIdsToDelete))]
+          : []),
+        ...(itemIdsToDelete.size > 0
+          ? [db.items.bulkDelete(Array.from(itemIdsToDelete))]
+          : []),
+        ...(blobKeysToDelete.length > 0 ? [db.files.bulkDelete(blobKeysToDelete)] : []),
+      ]);
+    }
+
+    updateSettings({ ...settings, categories: nextCats });
+    scheduleAutoSync(800);
+  };
+
+  const reorderCategory = (
+    sourceId: string,
+    targetId: string,
+    position: 'before' | 'after'
+  ) => {
+    if (sourceId === targetId) return;
+    const srcIdx = categories.findIndex((c) => c.id === sourceId);
+    if (srcIdx === -1) return;
+    const next = [...categories];
+    const [moved] = next.splice(srcIdx, 1);
+    const tgtIdx = next.findIndex((c) => c.id === targetId);
+    if (tgtIdx === -1) return;
+    next.splice(position === 'after' ? tgtIdx + 1 : tgtIdx, 0, moved);
+    updateSettings({ ...settings, categories: next });
+    scheduleAutoSync(800);
+  };
+
+  const areSpaceSiblings = (a: Space, b: Space): boolean =>
+    (a.parentId || undefined) === (b.parentId || undefined) &&
+    (a.parentId ? true : a.category === b.category);
+
+  const reorderSpace = async (
+    sourceId: string,
+    targetSpaceId: string,
+    position: 'before' | 'after'
+  ) => {
+    if (sourceId === targetSpaceId) return;
+    const source = spaces.find((s) => s.id === sourceId);
+    const target = spaces.find((s) => s.id === targetSpaceId);
+    if (!source || !target) return;
+    // Strictly reorder within the same parent / category only (never re-parent or change root)
+    if (!areSpaceSiblings(source, target)) return;
+
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+
+    const targetParentId = target.parentId || undefined;
+    const targetCategory = target.category;
+
+    const siblings = sortSpaces(
+      spaces.filter(
+        (s) =>
+          s.id !== sourceId &&
+          (s.parentId || undefined) === targetParentId &&
+          (targetParentId ? true : s.category === targetCategory)
+      )
+    );
+
+    const idx = siblings.findIndex((s) => s.id === targetSpaceId);
+    if (idx === -1) return;
+    siblings.splice(position === 'after' ? idx + 1 : idx, 0, source);
+
+    const patches = new Map<string, Space>();
+    siblings.forEach((s, i) => {
+      patches.set(s.id, { ...s, order: i });
+    });
+
+    const nextSpaces = sortSpaces(spaces.map((s) => patches.get(s.id) || s));
+    setSpaces(nextSpaces);
+
+    await db.spaces.bulkPut(Array.from(patches.values()));
+    scheduleAutoSync(800);
+  };
+
   const createSpace = async (
     name: string,
     category: SpaceCategory,
@@ -594,6 +766,15 @@ export default function App() {
     description: string,
     parentId?: string
   ) => {
+    const siblings = spaces.filter(
+      (s) =>
+        (s.parentId || undefined) === (parentId || undefined) &&
+        (parentId ? true : s.category === category)
+    );
+    const maxOrder = siblings.reduce(
+      (acc, s, idx) => Math.max(acc, typeof s.order === 'number' ? s.order : idx),
+      -1
+    );
     const sp: Space = {
       id: uid('space'),
       name,
@@ -601,10 +782,11 @@ export default function App() {
       color,
       description,
       ...(parentId ? { parentId } : {}),
+      order: maxOrder + 1,
       createdAt: Date.now(),
     };
     await db.spaces.add(sp);
-    setSpaces((prev) => [...prev, sp]);
+    setSpaces((prev) => sortSpaces([...prev, sp]));
     if (parentId) {
       setExpandedSpaces((prev) => ({ ...prev, [parentId]: true }));
     }
@@ -741,7 +923,9 @@ export default function App() {
   // Flatten spaces with depth for indented dropdowns
   const flattenSpaces = (parentId?: string, depth = 0): { space: Space; depth: number }[] => {
     const out: { space: Space; depth: number }[] = [];
-    const children = spaces.filter((s) => (s.parentId || undefined) === parentId);
+    const children = sortSpaces(
+      spaces.filter((s) => (s.parentId || undefined) === parentId)
+    );
     for (const child of children) {
       out.push({ space: child, depth });
       out.push(...flattenSpaces(child.id, depth + 1));
@@ -886,6 +1070,83 @@ export default function App() {
     setGeminiOpen(true);
   };
 
+  const calcTargetSpaceId =
+    activeItem?.spaceId ||
+    (nav === 'sketch' ? SKETCH_SPACE_ID : activeSpace?.id || SKETCH_SPACE_ID);
+
+  const exportCalcHistoryToSection = async (entries: CalcHistoryEntry[]) => {
+    if (entries.length === 0) return;
+    const now = Date.now();
+    const stamp = new Date(now).toLocaleString([], {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const ordered = [...entries].reverse();
+    const rows = ordered.map(
+      (e, idx) =>
+        `| ${idx + 1} | \`${e.expression.replace(/\|/g, '\\|')}\` | \`${e.result}\` | ${e.angleMode.toUpperCase()} |`
+    );
+    const md = [
+      `# Calculations — ${stamp}`,
+      ``,
+      `| # | Expression | Result | Mode |`,
+      `| :---: | :--- | :--- | :---: |`,
+      ...rows,
+      ``,
+    ].join('\n');
+
+    const item: StudyItem = {
+      id: uid('item'),
+      spaceId: calcTargetSpaceId,
+      type: 'note',
+      title: `Calculations (${stamp})`,
+      content: md,
+      tags: ['calculator'],
+      pinned: false,
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.items.add(item);
+    setItems((prev) => [item, ...prev]);
+    scheduleAutoSync(800);
+  };
+
+  const saveCalcGraphToSection = async (pngBlob: Blob, expressions: string[]) => {
+    const now = Date.now();
+    const label = expressions.join(', ').slice(0, 60);
+    const fileName = `graph-${now}.png`;
+    const key = uid('file');
+    await db.files.put({
+      id: key,
+      blob: pngBlob,
+      name: fileName,
+      mimeType: 'image/png',
+      updatedAt: now,
+    });
+    const item: StudyItem = {
+      id: uid('item'),
+      spaceId: calcTargetSpaceId,
+      type: 'image',
+      title: `Graph: ${label}`,
+      content: '',
+      tags: ['graph', 'calculator'],
+      pinned: false,
+      blobKey: key,
+      fileName,
+      mimeType: 'image/png',
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.items.add(item);
+    setItems((prev) => [item, ...prev]);
+    scheduleAutoSync(800);
+  };
+
   const spaceById = (id: string) =>
     id === SKETCH_SPACE_ID
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
@@ -941,13 +1202,20 @@ export default function App() {
     <div
       className="h-screen w-screen flex flex-col bg-surface text-slate-100 overflow-hidden"
       onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
         setDragActive(true);
       }}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) setDragActive(false);
       }}
-      onDrop={handleDropFiles}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) {
+          setDragActive(false);
+          return;
+        }
+        void handleDropFiles(e);
+      }}
     >
       {/* Top command bar */}
       <header className="h-14 shrink-0 border-b border-surface-border bg-surface-raised px-4 flex items-center justify-between gap-3 z-20">
@@ -984,7 +1252,7 @@ export default function App() {
                 setSearchQuery(e.target.value);
                 if (activeItemId) setActiveItemId(null);
               }}
-              placeholder="Search sections, notes, formulas, PDFs… (Ctrl+K)"
+              placeholder={tr(lang, 'searchPlaceholder')}
               className="w-full rounded-lg bg-surface border border-surface-border pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
             />
           </div>
@@ -999,7 +1267,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              New
+              {tr(lang, 'newBtn')}
             </button>
             {createMenuOpen && (
               <>
@@ -1083,24 +1351,44 @@ export default function App() {
                 />
               )}
               {driveSyncState === 'syncing'
-                ? 'Syncing…'
+                ? tr(lang, 'syncing')
                 : driveSyncState === 'dirty'
                 ? hasActiveDriveToken()
-                  ? 'Unsynced'
-                  : 'Sync Drive'
+                  ? tr(lang, 'unsynced')
+                  : tr(lang, 'syncDrive')
                 : driveSyncState === 'error'
-                ? 'Retry Sync'
+                ? tr(lang, 'retrySync')
                 : serverDriveConnected || settings.lastSyncedAt
-                ? 'Drive Synced'
-                : 'Drive Setup'}
+                ? tr(lang, 'driveSynced')
+                : tr(lang, 'driveSetup')}
             </button>
           )}
 
           <button
             type="button"
+            onClick={() => setCalcOpen((v) => !v)}
+            className={`p-2 rounded-lg transition ${
+              calcOpen
+                ? 'bg-indigo-500/20 text-indigo-300'
+                : 'text-slate-400 hover:text-white hover:bg-surface-hover'
+            }`}
+            title={tr(lang, 'calculatorTooltip')}
+            aria-label="Toggle Scientific Calculator"
+          >
+            <Calculator className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={cycleTheme}
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition"
-            title={`Theme: ${THEME_META[theme].label} — click to switch`}
+            title={`${tr(lang, 'themeLabel')}: ${
+              theme === 'dark'
+                ? tr(lang, 'themeDark')
+                : theme === 'light'
+                ? tr(lang, 'themeLight')
+                : tr(lang, 'themeGray')
+            }`}
             aria-label={`Switch theme (current: ${THEME_META[theme].label})`}
           >
             {theme === 'dark' ? (
@@ -1116,7 +1404,7 @@ export default function App() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover"
-            title="Settings"
+            title={tr(lang, 'settings')}
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -1205,7 +1493,7 @@ export default function App() {
             >
               <span className="flex items-center gap-2">
                 <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                All Items
+                {tr(lang, 'allItems')}
               </span>
               <span className="text-[11px] text-slate-500">{items.length}</span>
             </button>
@@ -1223,7 +1511,7 @@ export default function App() {
             >
               <span className="flex items-center gap-2">
                 <Pin className="w-3.5 h-3.5 text-amber-400" />
-                Pinned
+                {tr(lang, 'pinned')}
               </span>
               <span className="text-[11px] text-slate-500">
                 {items.filter((i) => i.pinned).length}
@@ -1243,7 +1531,7 @@ export default function App() {
             >
               <span className="flex items-center gap-2">
                 <NotebookPen className="w-3.5 h-3.5 text-slate-400" />
-                Sketch
+                {tr(lang, 'sketch')}
               </span>
               <span className="text-[11px] text-slate-500">
                 {items.filter((i) => i.spaceId === SKETCH_SPACE_ID).length}
@@ -1251,27 +1539,98 @@ export default function App() {
             </button>
           </div>
 
-          {/* Spaces: Classes, Topics, Projects */}
+          {/* Dynamic Spaces Categories (Classes, Topics, Projects, or custom) */}
           <div className="space-y-3">
-            {(['class', 'topic', 'project'] as SpaceCategory[]).map((cat) => {
-              const meta = SPACE_CATEGORY_META[cat];
-              const CatIcon = CATEGORY_ICONS[cat];
-              const catSpaces = spaces.filter((s) => s.category === cat && !s.parentId);
-              const expanded = expandedCats[cat];
+            {categories.map((catObj) => {
+              const cat = catObj.id;
+              const CatIcon = CATEGORY_ICON_MAP[catObj.icon] || FolderKanban;
+              const catSpaces = sortSpaces(
+                spaces.filter((s) => s.category === cat && !s.parentId)
+              );
+              const expanded = expandedCats[cat] ?? true;
 
               const renderSpaceNode = (sp: Space, depth = 0): React.ReactNode => {
-                const children = spaces.filter((c) => c.parentId === sp.id);
+                const children = sortSpaces(spaces.filter((c) => c.parentId === sp.id));
                 const count = getSpaceItemCount(sp.id);
                 const active = nav === sp.id;
                 const isExpanded = expandedSpaces[sp.id] ?? true;
+                const isSpaceDropBefore =
+                  sidebarDrop?.kind === 'space' &&
+                  sidebarDrop.id === sp.id &&
+                  sidebarDrop.position === 'before';
+                const isSpaceDropAfter =
+                  sidebarDrop?.kind === 'space' &&
+                  sidebarDrop.id === sp.id &&
+                  sidebarDrop.position === 'after';
 
                 return (
                   <div key={sp.id}>
                     <div
-                      className={`group w-full flex items-center justify-between pr-2 py-1 rounded-lg text-xs transition ${
+                      draggable
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', `space:${sp.id}`);
+                        const drag = { kind: 'space' as const, id: sp.id };
+                        sidebarDragRef.current = drag;
+                        setSidebarDrag(drag);
+                      }}
+                      onDragOver={(e) => {
+                        const drag = sidebarDragRef.current;
+                        if (!drag || drag.kind !== 'space' || drag.id === sp.id) return;
+                        const draggedSpace = spaces.find((s) => s.id === drag.id);
+                        if (!draggedSpace || !areSpaceSiblings(draggedSpace, sp)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const sibs = sortSpaces(
+                          spaces.filter(
+                            (s) =>
+                              (s.parentId || undefined) === (sp.parentId || undefined) &&
+                              (sp.parentId ? true : s.category === sp.category)
+                          )
+                        );
+                        const srcIdx = sibs.findIndex((s) => s.id === drag.id);
+                        const tgtIdx = sibs.findIndex((s) => s.id === sp.id);
+                        const pos: 'before' | 'after' = srcIdx < tgtIdx ? 'after' : 'before';
+                        setSidebarDrop({ kind: 'space', id: sp.id, position: pos });
+                      }}
+                      onDrop={(e) => {
+                        const drag = sidebarDragRef.current;
+                        if (!drag || drag.kind !== 'space' || drag.id === sp.id) return;
+                        const draggedSpace = spaces.find((s) => s.id === drag.id);
+                        if (!draggedSpace || !areSpaceSiblings(draggedSpace, sp)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const sibs = sortSpaces(
+                          spaces.filter(
+                            (s) =>
+                              (s.parentId || undefined) === (sp.parentId || undefined) &&
+                              (sp.parentId ? true : s.category === sp.category)
+                          )
+                        );
+                        const srcIdx = sibs.findIndex((s) => s.id === drag.id);
+                        const tgtIdx = sibs.findIndex((s) => s.id === sp.id);
+                        const pos: 'before' | 'after' = srcIdx < tgtIdx ? 'after' : 'before';
+                        void reorderSpace(drag.id, sp.id, pos);
+                        sidebarDragRef.current = null;
+                        setSidebarDrag(null);
+                        setSidebarDrop(null);
+                      }}
+                      onDragEnd={() => {
+                        sidebarDragRef.current = null;
+                        setSidebarDrag(null);
+                        setSidebarDrop(null);
+                      }}
+                      className={`group w-full flex items-center justify-between pr-2 py-1 rounded-lg text-xs transition cursor-grab active:cursor-grabbing ${
                         active
                           ? 'bg-surface-hover text-white font-medium'
                           : 'text-slate-300 hover:bg-surface-hover/60'
+                      } ${isSpaceDropBefore ? 'border-t-2 border-indigo-400' : ''} ${
+                        isSpaceDropAfter ? 'border-b-2 border-indigo-400' : ''
+                      } ${
+                        sidebarDrag?.kind === 'space' && sidebarDrag.id === sp.id
+                          ? 'opacity-45'
+                          : ''
                       }`}
                       style={{ paddingLeft: `${8 + depth * 12}px` }}
                     >
@@ -1298,21 +1657,29 @@ export default function App() {
                         ) : (
                           <span className="w-4 shrink-0" />
                         )}
-                        <button
-                          type="button"
+                        <div
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             setNav(sp.id);
                             setActiveItemId(null);
                           }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setNav(sp.id);
+                              setActiveItemId(null);
+                            }
+                          }}
                           title={sp.name}
-                          className="flex-1 flex items-center gap-2 truncate text-left py-0.5"
+                          className="flex-1 flex items-center gap-2 truncate text-left py-0.5 select-none"
                         >
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
                             style={{ backgroundColor: sp.color }}
                           />
                           <span className="truncate">{sp.name}</span>
-                        </button>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -1351,37 +1718,114 @@ export default function App() {
                   </div>
                 );
               };
+              const isCatDropBefore =
+                sidebarDrop?.kind === 'category' &&
+                sidebarDrop.id === cat &&
+                sidebarDrop.position === 'before';
+              const isCatDropAfter =
+                sidebarDrop?.kind === 'category' &&
+                sidebarDrop.id === cat &&
+                sidebarDrop.position === 'after';
+
               return (
-                <div key={cat} className="space-y-1">
-                  <div className="flex items-center justify-between px-1.5">
-                    <button
-                      type="button"
+                <div
+                  key={cat}
+                  onDragOver={(e) => {
+                    const drag = sidebarDragRef.current;
+                    if (!drag || drag.kind !== 'category' || drag.id === cat) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const srcIdx = categories.findIndex((c) => c.id === drag.id);
+                    const tgtIdx = categories.findIndex((c) => c.id === cat);
+                    const pos: 'before' | 'after' = srcIdx < tgtIdx ? 'after' : 'before';
+                    setSidebarDrop({ kind: 'category', id: cat, position: pos });
+                  }}
+                  onDrop={(e) => {
+                    const drag = sidebarDragRef.current;
+                    if (!drag || drag.kind !== 'category' || drag.id === cat) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const srcIdx = categories.findIndex((c) => c.id === drag.id);
+                    const tgtIdx = categories.findIndex((c) => c.id === cat);
+                    const pos: 'before' | 'after' = srcIdx < tgtIdx ? 'after' : 'before';
+                    reorderCategory(drag.id, cat, pos);
+                    sidebarDragRef.current = null;
+                    setSidebarDrag(null);
+                    setSidebarDrop(null);
+                  }}
+                  className={`space-y-1 rounded-md transition ${
+                    isCatDropBefore ? 'border-t-2 border-indigo-400 pt-1' : ''
+                  } ${isCatDropAfter ? 'border-b-2 border-indigo-400 pb-1' : ''} ${
+                    sidebarDrag?.kind === 'category' && sidebarDrag.id === cat
+                      ? 'opacity-45'
+                      : ''
+                  }`}
+                >
+                  <div
+                    draggable
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', `cat:${cat}`);
+                      const drag = { kind: 'category' as const, id: cat };
+                      sidebarDragRef.current = drag;
+                      setSidebarDrag(drag);
+                    }}
+                    onDragEnd={() => {
+                      sidebarDragRef.current = null;
+                      setSidebarDrag(null);
+                      setSidebarDrop(null);
+                    }}
+                    className="group/cat flex items-center justify-between px-1.5 py-0.5 rounded-md cursor-grab active:cursor-grabbing hover:bg-surface-hover/40 transition"
+                  >
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() =>
-                        setExpandedCats((prev) => ({ ...prev, [cat]: !prev[cat] }))
+                        setExpandedCats((prev) => ({ ...prev, [cat]: !expanded }))
                       }
-                      className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setExpandedCats((prev) => ({ ...prev, [cat]: !expanded }));
+                        }
+                      }}
+                      className="flex items-center gap-1.5 min-w-0 flex-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200 truncate select-none"
                     >
                       {expanded ? (
-                        <ChevronDown className="w-3 h-3" />
+                        <ChevronDown className="w-3 h-3 shrink-0" />
                       ) : (
-                        <ChevronRight className="w-3 h-3" />
+                        <ChevronRight className="w-3 h-3 shrink-0" />
                       )}
-                      <CatIcon className="w-3 h-3" />
-                      {meta.plural}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingSpace(null);
-                        setParentForNewSpace(null);
-                        setNewSpaceCategory(cat);
-                        setNewSpaceOpen(true);
-                      }}
-                      className="p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-surface-hover"
-                      title={`New ${meta.label}`}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
+                      <CatIcon className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{catObj.plural}</span>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCategory(catObj);
+                          setCategoryModalOpen(true);
+                        }}
+                        className="hidden group-hover/cat:inline-flex p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-surface-hover"
+                        title={`${tr(lang, 'editCategory')} (${catObj.plural})`}
+                      >
+                        <PenLine className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSpace(null);
+                          setParentForNewSpace(null);
+                          setNewSpaceCategory(cat);
+                          setNewSpaceOpen(true);
+                        }}
+                        className="p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-surface-hover"
+                        title={`New ${catObj.label}`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   {expanded && (
@@ -1389,7 +1833,7 @@ export default function App() {
                       {catSpaces.map((sp) => renderSpaceNode(sp, 0))}
                       {catSpaces.length === 0 && (
                         <p className="text-[11px] text-slate-600 px-2.5 py-1 italic">
-                          None yet
+                          {tr(lang, 'noneYet')}
                         </p>
                       )}
                     </div>
@@ -1397,6 +1841,18 @@ export default function App() {
                 </div>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCategory(null);
+                setCategoryModalOpen(true);
+              }}
+              className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 hover:text-slate-200 hover:bg-surface-hover/70 border border-dashed border-surface-border/70 transition"
+            >
+              <Plus className="w-3 h-3" />
+              {tr(lang, 'newCategory')}
+            </button>
           </div>
 
           </div>
@@ -1517,6 +1973,7 @@ export default function App() {
                     itemId={activeItem.id}
                     title={activeItem.title}
                     spaceName={spaceById(activeItem.spaceId)?.name}
+                    language={lang}
                     value={activeItem.content}
                     onChange={(next) => updateItem(activeItem.id, { content: next })}
                     onWikiLinkClick={handleWikiLink}
@@ -1573,12 +2030,12 @@ export default function App() {
                     )}
                     <h1 className="text-xl font-bold text-slate-100">
                       {nav === 'pinned'
-                        ? 'Pinned Items'
+                        ? tr(lang, 'pinnedItems')
                         : nav === 'sketch'
-                        ? 'Sketch'
+                        ? tr(lang, 'sketch')
                         : activeSpace
                         ? activeSpace.name
-                        : 'All Study Materials'}
+                        : tr(lang, 'allMaterials')}
                     </h1>
                     {activeSpace && (
                       <button
@@ -1598,7 +2055,7 @@ export default function App() {
                   {(nav === 'sketch' || activeSpace?.description) && (
                     <p className="text-xs text-slate-400 mt-1">
                       {nav === 'sketch'
-                        ? 'Quick notes, canvases, links, and files not assigned to any Class, Topic, or Project.'
+                        ? tr(lang, 'sketchDesc')
                         : activeSpace?.description}
                     </p>
                   )}
@@ -1616,7 +2073,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-raised border border-surface-border text-slate-200 hover:border-indigo-500/50 hover:text-indigo-200 transition"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Subsection
+                      {tr(lang, 'subsection')}
                     </button>
                   )}
                   <div className="inline-flex rounded-lg bg-surface-raised p-0.5 border border-surface-border">
@@ -1648,7 +2105,7 @@ export default function App() {
               {matchingSpaces.length > 0 && (
                 <div className="space-y-2">
                   <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Sections ({matchingSpaces.length})
+                    {tr(lang, 'sections')} ({matchingSpaces.length})
                   </h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {matchingSpaces.map((sp) => {
@@ -1659,7 +2116,7 @@ export default function App() {
                               .slice(0, -1)
                               .map((b) => b.name)
                               .join(' › ')
-                          : SPACE_CATEGORY_META[sp.category].label;
+                          : categoryById(sp.category)?.label || sp.category;
                       return (
                         <button
                           key={sp.id}
@@ -1697,11 +2154,10 @@ export default function App() {
                 spaces.filter((s) => s.parentId === activeSpace.id).length > 0 && (
                   <div className="space-y-2">
                     <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Subsections
+                      {tr(lang, 'subsections')}
                     </h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {spaces
-                        .filter((s) => s.parentId === activeSpace.id)
+                      {sortSpaces(spaces.filter((s) => s.parentId === activeSpace.id))
                         .map((sub) => (
                           <div
                             key={sub.id}
@@ -1768,7 +2224,7 @@ export default function App() {
                           : 'bg-surface-raised border-surface-border text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      {t === 'all' ? 'All Types' : ITEM_TYPE_LABELS[t]}
+                      {t === 'all' ? tr(lang, 'allTypes') : ITEM_TYPE_LABELS[t]}
                     </button>
                   );
                 })}
@@ -1945,6 +2401,22 @@ export default function App() {
         />
       </div>
 
+      {/* Floating Scientific Calculator & Grapher */}
+      <CalculatorWidget
+        open={calcOpen}
+        onClose={() => setCalcOpen(false)}
+        language={lang}
+        targetSpaceName={spaceById(calcTargetSpaceId)?.name || tr(lang, 'sketch')}
+        canInsertIntoNote={Boolean(activeItem && activeItem.type === 'note')}
+        onInsertIntoNote={(text) => {
+          if (activeItem && activeItem.type === 'note') {
+            updateItem(activeItem.id, { content: activeItem.content + text });
+          }
+        }}
+        onExportHistoryToSection={exportCalcHistoryToSection}
+        onSaveGraphToSection={saveCalcGraphToSection}
+      />
+
       {/* Modals */}
       <SettingsModal
         open={settingsOpen}
@@ -1956,6 +2428,8 @@ export default function App() {
 
       <NewSpaceModal
         open={newSpaceOpen}
+        language={lang}
+        categories={categories}
         defaultCategory={newSpaceCategory}
         editingSpace={editingSpace}
         parentSpace={parentForNewSpace}
@@ -1975,6 +2449,31 @@ export default function App() {
         onCreate={createSpace}
         onUpdate={updateSpace}
         onDelete={deleteSpace}
+      />
+
+      <CategoryModal
+        open={categoryModalOpen}
+        language={lang}
+        editingCategory={editingCategory}
+        otherCategories={categories.filter((c) => c.id !== editingCategory?.id)}
+        spaceCount={
+          editingCategory ? spaces.filter((s) => s.category === editingCategory.id).length : 0
+        }
+        itemCount={
+          editingCategory
+            ? items.filter((i) =>
+                spaces.some((s) => s.category === editingCategory.id && s.id === i.spaceId)
+              ).length
+            : 0
+        }
+        onClose={() => {
+          lastLocalChangeAtRef.current = Date.now();
+          setCategoryModalOpen(false);
+          setEditingCategory(null);
+        }}
+        onCreate={createCategory}
+        onUpdate={updateCategory}
+        onDelete={deleteCategory}
       />
     </div>
   );

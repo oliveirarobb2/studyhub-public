@@ -1,4 +1,22 @@
-export type SpaceCategory = 'class' | 'topic' | 'project';
+import type { AppLanguage } from './lib/i18n';
+
+export type SpaceCategory = string;
+
+export type CategoryIconKey = 'graduation' | 'book' | 'folder' | 'layers' | 'sparkles' | 'tag';
+
+export interface CategoryGroup {
+  id: string;
+  label: string;
+  plural: string;
+  accent: string;
+  icon: CategoryIconKey;
+}
+
+export const DEFAULT_CATEGORIES: CategoryGroup[] = [
+  { id: 'class', label: 'Class', plural: 'Classes', accent: '#6366f1', icon: 'graduation' },
+  { id: 'topic', label: 'Topic', plural: 'Topics', accent: '#10b981', icon: 'book' },
+  { id: 'project', label: 'Project', plural: 'Projects', accent: '#f59e0b', icon: 'folder' },
+];
 
 export interface Space {
   id: string;
@@ -8,6 +26,8 @@ export interface Space {
   description?: string;
   /** Optional parent space ID for nested subsections/subtopics */
   parentId?: string;
+  /** Optional custom sort order among siblings (synced via index.json) */
+  order?: number;
   createdAt: number;
 }
 
@@ -80,10 +100,12 @@ export interface AppSettings {
   driveFolderName: string;
   lastSyncedAt: number | null;
   autoSync: boolean;
+  language: AppLanguage;
+  categories?: CategoryGroup[];
 }
 
 export const SPACE_CATEGORY_META: Record<
-  SpaceCategory,
+  string,
   { label: string; plural: string; accent: string }
 > = {
   class: { label: 'Class', plural: 'Classes', accent: '#6366f1' },
@@ -109,4 +131,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   driveFolderName: 'StudyHub',
   lastSyncedAt: null,
   autoSync: true,
+  language: 'en',
 };

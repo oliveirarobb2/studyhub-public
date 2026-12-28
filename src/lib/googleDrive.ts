@@ -1,5 +1,5 @@
-import type { StudyItem, Space, StoredFile } from '../types';
-import { db } from '../db';
+import type { StudyItem, Space, StoredFile, CategoryGroup } from '../types';
+import { db, loadSettings, saveSettings } from '../db';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
@@ -576,11 +576,13 @@ export async function syncLibraryToDrive(
   }
 
   onProgress?.('Updating index.json manifest…');
+  const currentSettings = loadSettings();
   const fileId = await upsertJsonFile(token, folderId, 'index.json', {
     version: 2,
     syncedAt: new Date().toISOString(),
     spaces,
     items: updatedItems,
+    ...(currentSettings.categories ? { categories: currentSettings.categories } : {}),
   });
 
   return {
@@ -624,12 +626,18 @@ export async function restoreLibraryFromDrive(
   const payload = JSON.parse(await indexBlob.text()) as {
     spaces?: Space[];
     items?: StudyItem[];
+    categories?: CategoryGroup[];
   };
 
   // Race-condition guard: if the user created/edited/deleted anything while Drive was downloading,
   // discard this stale snapshot instead of undoing their action!
   if (shouldAbort?.()) {
     return { spaceCount: 0, itemCount: 0, downloadedFiles: 0, aborted: true };
+  }
+
+  if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+    const cur = loadSettings();
+    saveSettings({ ...cur, categories: payload.categories });
   }
 
   const spaces = Array.isArray(payload.spaces) ? payload.spaces : [];

@@ -1,6 +1,6 @@
 # StudyHub
 
-🌐 [English](README.md) | **Português (BR)**
+🌐 [English](README.md) | **Português (BR)** | [Español](README.es.md)
 
 **Sua fonte única de verdade para estudar.**
 

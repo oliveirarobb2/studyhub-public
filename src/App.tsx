@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookMarked,
   Calculator,
+  CalendarDays,
   Cloud,
   Contrast,
   FileText,
@@ -39,10 +40,11 @@ import type {
   ItemType,
   Space,
   SpaceCategory,
+  StudyEvent,
   StudyItem,
 } from './types';
 import { DEFAULT_CATEGORIES, ITEM_TYPE_LABELS } from './types';
-import { t as tr } from './lib/i18n';
+import { itemTypeLabel, t as tr } from './lib/i18n';
 import {
   db,
   ensureSeedData,
@@ -62,6 +64,7 @@ import {
   type DeleteCategoryMode,
 } from './components/CategoryModal';
 import { CalculatorWidget, type CalcHistoryEntry } from './components/CalculatorWidget';
+import { CalendarView } from './components/CalendarView';
 import { LoginGate } from './components/LoginGate';
 import { IS_DEMO_MODE } from './lib/demo';
 import {
@@ -98,7 +101,7 @@ const CATEGORY_ICONS: Record<SpaceCategory, React.FC<{ className?: string }>> = 
   project: FolderKanban,
 };
 
-type NavFilter = 'all' | 'pinned' | 'sketch' | string; // space.id
+type NavFilter = 'all' | 'pinned' | 'sketch' | 'calendar' | string; // space.id
 type AppTheme = 'dark' | 'light' | 'gray';
 
 const THEME_ORDER: AppTheme[] = ['dark', 'light', 'gray'];
@@ -113,6 +116,7 @@ const SKETCH_SPACE_ID = 'sketch';
 export default function App() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [items, setItems] = useState<StudyItem[]>([]);
+  const [events, setEvents] = useState<StudyEvent[]>([]);
   const [ready, setReady] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
@@ -204,15 +208,12 @@ export default function App() {
     window.addEventListener('blur', cleanup);
   };
 
-  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({
-    class: true,
-    topic: true,
-    project: true,
-  });
+  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<CategoryGroup | null>(null);
 
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [emptyCreateMenuOpen, setEmptyCreateMenuOpen] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
   const [geminiOpen, setGeminiOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -395,12 +396,14 @@ export default function App() {
     [...list].sort((a, b) => (a.order ?? a.createdAt) - (b.order ?? b.createdAt));
 
   const reloadData = async () => {
-    const [sp, it] = await Promise.all([
+    const [sp, it, ev] = await Promise.all([
       db.spaces.orderBy('createdAt').toArray(),
       db.items.orderBy('updatedAt').reverse().toArray(),
+      db.events.toArray(),
     ]);
     setSpaces(sortSpaces(sp));
     setItems(it);
+    setEvents(ev);
     setSettings(loadSettings());
   };
 
@@ -538,6 +541,7 @@ export default function App() {
       }
       if (e.key === 'Escape') {
         setCreateMenuOpen(false);
+        setEmptyCreateMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -804,12 +808,14 @@ export default function App() {
     setSpaces((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
     void db.spaces.update(id, patch);
     if (nameChanged) {
-      // Invalidate noteSyncedAt so notes in this section refresh their frontmatter section name on Drive
-      const affectedNotes = items.filter((i) => i.spaceId === id && i.type === 'note');
+      // Invalidate noteSyncedAt so mirrored .md items in this section refresh their frontmatter section name on Drive
+      const isMirrored = (type: ItemType) =>
+        type === 'note' || type === 'link' || type === 'youtube';
+      const affectedNotes = items.filter((i) => i.spaceId === id && isMirrored(i.type));
       if (affectedNotes.length > 0) {
         setItems((prev) =>
           prev.map((i) =>
-            i.spaceId === id && i.type === 'note' ? { ...i, noteSyncedAt: undefined } : i
+            i.spaceId === id && isMirrored(i.type) ? { ...i, noteSyncedAt: undefined } : i
           )
         );
         void Promise.all(
@@ -856,13 +862,15 @@ export default function App() {
     // Re-parent any child subsections up one level
     const affectedChildren = spaces.filter((s) => s.parentId === id);
 
+    const isMirrored = (type: ItemType) =>
+      type === 'note' || type === 'link' || type === 'youtube';
     setItems((prev) =>
       prev.map((i) =>
         i.spaceId === id
           ? {
               ...i,
               spaceId: nextItemSpaceId,
-              ...(i.type === 'note' ? { noteSyncedAt: undefined } : {}),
+              ...(isMirrored(i.type) ? { noteSyncedAt: undefined } : {}),
             }
           : i
       )
@@ -879,7 +887,7 @@ export default function App() {
       ...affectedItems.map((i) =>
         db.items.update(i.id, {
           spaceId: nextItemSpaceId,
-          ...(i.type === 'note' ? { noteSyncedAt: undefined } : {}),
+          ...(isMirrored(i.type) ? { noteSyncedAt: undefined } : {}),
         })
       ),
       ...affectedChildren.map((c) => db.spaces.update(c.id, { parentId })),
@@ -1147,6 +1155,50 @@ export default function App() {
     scheduleAutoSync(800);
   };
 
+  const addCalendarEvent = async (ev: Omit<StudyEvent, 'id' | 'createdAt'>) => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const rec: StudyEvent = {
+      ...ev,
+      id: uid('evt'),
+      createdAt: Date.now(),
+    };
+    await db.events.add(rec);
+    setEvents((prev) => [...prev, rec]);
+    scheduleAutoSync(800);
+  };
+
+  const addCalendarEventsBulk = async (evs: Omit<StudyEvent, 'id' | 'createdAt'>[]) => {
+    if (evs.length === 0) return;
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const now = Date.now();
+    const recs: StudyEvent[] = evs.map((ev, idx) => ({
+      ...ev,
+      id: uid(`evt${idx}`),
+      createdAt: now + idx,
+    }));
+    await db.events.bulkAdd(recs);
+    setEvents((prev) => [...prev, ...recs]);
+    scheduleAutoSync(800);
+  };
+
+  const updateCalendarEvent = async (id: string, patch: Partial<StudyEvent>) => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    setEvents((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+    await db.events.update(id, patch);
+    scheduleAutoSync(800);
+  };
+
+  const deleteCalendarEvent = async (id: string) => {
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    setEvents((prev) => prev.filter((e) => e.id !== id));
+    await db.events.delete(id);
+    scheduleAutoSync(800);
+  };
+
   const spaceById = (id: string) =>
     id === SKETCH_SPACE_ID
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
@@ -1251,6 +1303,7 @@ export default function App() {
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 if (activeItemId) setActiveItemId(null);
+                if (nav === 'calendar') setNav('all');
               }}
               placeholder={tr(lang, 'searchPlaceholder')}
               className="w-full rounded-lg bg-surface border border-surface-border pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
@@ -1259,6 +1312,28 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Study Calendar toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              if (nav === 'calendar' && !activeItemId) {
+                setNav('all');
+              } else {
+                setNav('calendar');
+                setActiveItemId(null);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+              nav === 'calendar' && !activeItemId
+                ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
+                : 'bg-surface border-surface-border text-slate-200 hover:border-indigo-500/40 hover:text-white'
+            }`}
+            title={tr(lang, 'studyCalendar')}
+          >
+            <CalendarDays className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden sm:inline">{tr(lang, 'calendar')}</span>
+          </button>
+
           {/* Quick create dropdown */}
           <div className="relative">
             <button
@@ -1278,13 +1353,13 @@ export default function App() {
                 <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-surface-border bg-surface-raised shadow-2xl p-1.5 z-40">
                   {(
                     [
-                      ['note', 'Note / LaTeX'],
-                      ['canvas', 'Handwriting Canvas'],
-                      ['pdf', 'PDF Document'],
-                      ['audio', 'Audio / Recording'],
-                      ['youtube', 'YouTube Lecture'],
-                      ['link', 'Web Link'],
-                      ['image', 'Photo / Whiteboard'],
+                      ['note', tr(lang, 'newItemNote')],
+                      ['canvas', tr(lang, 'newItemCanvas')],
+                      ['pdf', tr(lang, 'newItemPdf')],
+                      ['audio', tr(lang, 'newItemAudio')],
+                      ['youtube', tr(lang, 'newItemYoutube')],
+                      ['link', tr(lang, 'newItemLink')],
+                      ['image', tr(lang, 'newItemImage')],
                     ] as [ItemType, string][]
                   ).map(([t, label]) => {
                     const Icon = TYPE_ICONS[t];
@@ -1547,13 +1622,13 @@ export default function App() {
               const catSpaces = sortSpaces(
                 spaces.filter((s) => s.category === cat && !s.parentId)
               );
-              const expanded = expandedCats[cat] ?? true;
+              const expanded = expandedCats[cat] ?? false;
 
               const renderSpaceNode = (sp: Space, depth = 0): React.ReactNode => {
                 const children = sortSpaces(spaces.filter((c) => c.parentId === sp.id));
                 const count = getSpaceItemCount(sp.id);
                 const active = nav === sp.id;
-                const isExpanded = expandedSpaces[sp.id] ?? true;
+                const isExpanded = expandedSpaces[sp.id] ?? false;
                 const isSpaceDropBefore =
                   sidebarDrop?.kind === 'space' &&
                   sidebarDrop.id === sp.id &&
@@ -1911,7 +1986,7 @@ export default function App() {
                     {React.createElement(TYPE_ICONS[activeItem.type], {
                       className: 'w-3 h-3',
                     })}
-                    {ITEM_TYPE_LABELS[activeItem.type]}
+                    {itemTypeLabel(lang, activeItem.type)}
                   </span>
                   <input
                     type="text"
@@ -1931,7 +2006,7 @@ export default function App() {
                     className="rounded-md bg-surface border border-surface-border px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
                     title="Move to Space"
                   >
-                    <option value={SKETCH_SPACE_ID}>Sketch (Unassigned)</option>
+                    <option value={SKETCH_SPACE_ID}>{tr(lang, 'sketchUnassigned')}</option>
                     {flattenSpaces().map(({ space: s, depth }) => (
                       <option key={s.id} value={s.id}>
                         {depth > 0 ? `${'  '.repeat(depth)}↳ ` : ''}
@@ -1990,11 +2065,34 @@ export default function App() {
                     settings={settings}
                     onUpdate={(patch) => updateItem(activeItem.id, patch)}
                     onAskGeminiImage={handleSendImageToGemini}
+                    onCreateNoteFromLink={(noteTitle, noteContent) => {
+                      void createItem('note', {
+                        spaceId: activeItem.spaceId,
+                        title: noteTitle,
+                        content: noteContent,
+                      });
+                    }}
                     headerActionsContainer={itemHeaderActionsEl}
                   />
                 )}
               </div>
             </div>
+          ) : nav === 'calendar' ? (
+            <CalendarView
+              events={events}
+              spaces={spaces}
+              flattenedSpaces={flattenSpaces()}
+              settings={settings}
+              language={lang}
+              onAddEvent={addCalendarEvent}
+              onAddEventsBulk={addCalendarEventsBulk}
+              onUpdateEvent={updateCalendarEvent}
+              onDeleteEvent={deleteCalendarEvent}
+              onOpenSpace={(spaceId) => {
+                setNav(spaceId);
+                setActiveItemId(null);
+              }}
+            />
           ) : (
             /* Space / Library browser */
             <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5">
@@ -2224,7 +2322,7 @@ export default function App() {
                           : 'bg-surface-raised border-surface-border text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      {t === 'all' ? tr(lang, 'allTypes') : ITEM_TYPE_LABELS[t]}
+                      {t === 'all' ? tr(lang, 'allTypes') : itemTypeLabel(lang, t)}
                     </button>
                   );
                 })}
@@ -2235,27 +2333,72 @@ export default function App() {
                 matchingSpaces.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-surface-border p-12 text-center space-y-3">
                     <p className="text-sm text-slate-300 font-medium">
-                      No study items match this view yet.
+                      {tr(lang, 'noItemsMatch')}
                     </p>
                     <p className="text-xs text-slate-500">
-                      Click <strong>+ New</strong> above or drag & drop a PDF, audio, or photo onto
-                      this window.
+                      {tr(lang, 'dropHint')}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => createItem('note')}
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white"
-                      >
-                        + New Note / LaTeX
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => createItem('canvas')}
-                        className="px-3 py-1.5 rounded-lg text-xs bg-surface-raised border border-surface-border text-slate-200 hover:border-indigo-500/40"
-                      >
-                        + New Canvas
-                      </button>
+                      {typeFilter !== 'all' ? (
+                        <button
+                          type="button"
+                          onClick={() => createItem(typeFilter)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+                        >
+                          {React.createElement(TYPE_ICONS[typeFilter], {
+                            className: 'w-3.5 h-3.5',
+                          })}
+                          + {tr(lang, 'newBtn')} {itemTypeLabel(lang, typeFilter)}
+                        </button>
+                      ) : (
+                        <div className="relative inline-block">
+                          <button
+                            type="button"
+                            onClick={() => setEmptyCreateMenuOpen((v) => !v)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            {tr(lang, 'newBtn')}
+                          </button>
+                          {emptyCreateMenuOpen && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-30"
+                                onClick={() => setEmptyCreateMenuOpen(false)}
+                              />
+                              <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-52 rounded-xl border border-surface-border bg-surface-raised shadow-2xl p-1.5 z-40">
+                                {(
+                                  [
+                                    ['note', tr(lang, 'newItemNote')],
+                                    ['canvas', tr(lang, 'newItemCanvas')],
+                                    ['pdf', tr(lang, 'newItemPdf')],
+                                    ['audio', tr(lang, 'newItemAudio')],
+                                    ['youtube', tr(lang, 'newItemYoutube')],
+                                    ['link', tr(lang, 'newItemLink')],
+                                    ['image', tr(lang, 'newItemImage')],
+                                  ] as [ItemType, string][]
+                                ).map(([itemType, label]) => {
+                                  const Icon = TYPE_ICONS[itemType];
+                                  return (
+                                    <button
+                                      key={itemType}
+                                      type="button"
+                                      onClick={() => {
+                                        setEmptyCreateMenuOpen(false);
+                                        void createItem(itemType);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-surface-hover text-left"
+                                    >
+                                      <Icon className="w-3.5 h-3.5 text-indigo-400" />
+                                      {label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : null
@@ -2278,7 +2421,7 @@ export default function App() {
                             }`}
                           >
                             <Icon className="w-3 h-3" />
-                            {ITEM_TYPE_LABELS[item.type]}
+                            {itemTypeLabel(lang, item.type)}
                           </span>
                           {item.pinned && <Pin className="w-3.5 h-3.5 text-amber-400" />}
                         </div>

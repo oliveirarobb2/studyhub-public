@@ -37,6 +37,9 @@ StudyHub es un espacio de estudio autoalojado y libre de distracciones que reún
   - Editor Markdown con vista dividida redimensionable (`Editar` / `Dividir` / `Vista previa`), ecuaciones **KaTeX** en línea (`$...$`) y en bloque (`$$...$$`), **tablas GFM con bordes completos**, barra de fragmentos matemáticos, `[[Wiki-links]]` clicables y sangría de primera línea + `Tab` / `Shift+Tab`.
   - **Abrir Pestaña (`Open Tab`):** abre una vista previa ampliada y actualizada en tiempo real en otra pestaña del navegador (refleja ediciones y cambios de tema al instante).
   - **Exportación a PDF vectorial** conservando ecuaciones, sangrías y bordes de tablas.
+- **Calendario de Estudios + Planificador de Temario con IA:**
+  - Calendario mensual accesible junto a la barra de búsqueda con creación/edición manual (`Estudio`, `Examen`, `Tarea`, `Repaso`), marcado de completados, filtro por sección y sincronización con Google Drive.
+  - **Plan con IA (Temario):** sube el archivo del temario (`PDF`, `Imagen`, `.txt`, `.md`) o pega el texto, elige el rango de fechas y los días disponibles, y Gemini distribuye automáticamente los temas y repasos en las fechas — con vista previa seleccionable antes de guardar.
 - **Calculadora Científica Flotante + Graficador de Funciones:**
   - Ventana flotante arrastrable y redimensionable verticalmente con cambio `DEG`/`RAD`, cierre automático de paréntesis en funciones e historial clicable.
   - **Solucionador de Ecuaciones (`f(x) = 0`):** escribe cualquier expresión con `x` (ej.: `x^2 - 4`, `cos(x)`, `2x + 1 = 5`) para encontrar raíces reales y graficar automáticamente la curva con las raíces resaltadas en la pestaña **Gráfico**.
@@ -47,7 +50,8 @@ StudyHub es un espacio de estudio autoalojado y libre de distracciones que reún
   - Carga arrastrando y soltando para PDFs, audios (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), imágenes y notas `.md`/`.txt`, además de un **panel lateral de Anotaciones y Notas redimensionable**.
   - **PDFs:** visor integrado con anotaciones por página (`p.12`), botón **Abrir en Ventana** para lectura cómoda en ventana separada y lectura nativa por Gemini.
   - **Audio:** grabación en vivo desde el micrófono, subida, reproducción con timestamps clicables y **transcripción literal** en un clic directo al cuadro buscable de **Transcripción**.
-  - **YouTube:** reproductor integrado con anotaciones clicables en formato `mm:ss`.
+  - **YouTube:** reproductor integrado con anotaciones clicables en formato `mm:ss` (copia en `.md` dentro de `notes/` en Drive).
+  - **Enlaces Web:** título automático desde la URL/página, **resumen conciso con IA** en un clic (refinando el título y reemplazando las notas) y botón **Crear Nota** (también con copia en `.md` dentro de `notes/` en Drive).
   - **Imágenes / Pizarras:** visor a tamaño completo + **Descargar** y **Extraer Texto / LaTeX** en un clic.
 - **Temas e Idiomas:**
   - Botón rápido en la barra superior para alternar entre los temas **Oscuro**, **Claro** y **Gris**.
@@ -72,9 +76,9 @@ Todo se guarda en archivos estándar y legibles dentro de tu propio Google Drive
 
 ```text
 StudyHub/
-├── index.json   # Manifiesto completo (categorías, secciones y orden personalizado, elementos, anotaciones, IDs de Drive)
+├── index.json   # Manifiesto completo (categorías, secciones y orden personalizado, elementos, eventos del calendario, anotaciones, IDs de Drive)
 ├── files/       # PDFs originales, fotos, audios y PNGs de canvas (carga incremental)
-└── notes/       # Copias legibles en .md de cada nota (incremental mediante noteSyncedAt)
+└── notes/       # Copias legibles en .md de notas, enlaces y videos de YouTube (incremental mediante noteSyncedAt)
 ```
 
 **IndexedDB** local (Dexie) mantiene tu biblioteca en caché para velocidad instantánea sin conexión, mientras las ediciones se sincronizan de forma incremental con Google Drive (solo se suben binarios nuevos y canvas/notas modificados, y las eliminaciones mueven los archivos de forma segura a la **Papelera de Google Drive**).

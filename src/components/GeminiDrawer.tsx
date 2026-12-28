@@ -14,6 +14,7 @@ import {
 import type { AppSettings, ChatMessage, GeminiMode, StudyItem } from '../types';
 import { askGemini } from '../lib/gemini';
 import { renderMarkdownWithMath } from '../lib/markdown';
+import { t } from '../lib/i18n';
 import { db, uid } from '../db';
 
 interface GeminiDrawerProps {
@@ -209,7 +210,15 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
     [messages]
   );
 
+  const lang = settings.language || 'en';
+
   if (!open) return null;
+
+  const localizedModes = [
+    { id: 'item' as const, label: t(lang, 'geminiModeItem'), icon: MODE_OPTIONS[0].icon },
+    { id: 'library' as const, label: t(lang, 'geminiModeLibrary'), icon: MODE_OPTIONS[1].icon },
+    { id: 'web' as const, label: t(lang, 'geminiModeWeb'), icon: MODE_OPTIONS[2].icon },
+  ];
 
   return (
     <aside className="w-[360px] shrink-0 border-l border-surface-border bg-surface-raised flex flex-col h-full min-h-0">
@@ -221,7 +230,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-semibold text-slate-100 leading-tight">Gemini</h3>
-            <p className="text-[11px] text-slate-400">Your study helping hand</p>
+            <p className="text-[11px] text-slate-400">{t(lang, 'geminiSubtitle')}</p>
           </div>
         </div>
         <div className="flex items-center gap-1">
@@ -230,7 +239,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
               type="button"
               onClick={() => setMessages([])}
               className="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-surface-hover"
-              title="Clear chat"
+              title={t(lang, 'geminiClearChat')}
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -239,7 +248,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-surface-hover"
-            title="Close Gemini"
+            title={t(lang, 'close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -249,7 +258,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
       {/* Grounding mode switcher */}
       <div className="px-3 py-2 border-b border-surface-border bg-surface/40">
         <div className="grid grid-cols-3 gap-1 bg-surface p-0.5 rounded-lg border border-surface-border">
-          {MODE_OPTIONS.map((opt) => {
+          {localizedModes.map((opt) => {
             const Icon = opt.icon;
             const active = mode === opt.id;
             return (
@@ -277,11 +286,10 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
           <div className="space-y-4 py-4">
             <div className="text-center space-y-1 px-2">
               <p className="text-sm font-medium text-slate-200">
-                Ask anything about your studies
+                {t(lang, 'geminiEmptyTitle')}
               </p>
               <p className="text-xs text-slate-400">
-                Switch between <strong>This Item</strong>, <strong>My Library</strong>, or{' '}
-                <strong>Web</strong> search above.
+                {t(lang, 'geminiEmptyDesc')}
               </p>
             </div>
             <div className="grid grid-cols-1 gap-1.5">
@@ -339,7 +347,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
                       className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200 transition"
                     >
                       <ArrowDownToLine className="w-3 h-3" />
-                      Insert into note
+                      {t(lang, 'geminiInsertNote')}
                     </button>
                   )}
                   {activeItem?.type === 'audio' && onSaveToTranscript && (
@@ -350,7 +358,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
                       title="Save this transcription into the audio's searchable transcript box"
                     >
                       <ArrowDownToLine className="w-3 h-3" />
-                      Save to Transcript
+                      {t(lang, 'geminiSaveTranscript')}
                     </button>
                   )}
                   {onCreateNoteFromReply && (
@@ -361,7 +369,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
                       title="Create a new note in this section with this text"
                     >
                       <FilePlus2 className="w-3 h-3" />
-                      Create Note
+                      {t(lang, 'geminiCreateNote')}
                     </button>
                   )}
                 </div>
@@ -403,13 +411,7 @@ export const GeminiDrawer: React.FC<GeminiDrawerProps> = ({
               }
             }}
             rows={2}
-            placeholder={
-              mode === 'web'
-                ? 'Search the web with Gemini…'
-                : mode === 'library'
-                ? 'Search your notes, PDFs & audio transcripts…'
-                : 'Ask about the open item…'
-            }
+            placeholder={t(lang, 'geminiPlaceholder')}
             className="flex-1 resize-none rounded-lg bg-surface-raised border border-surface-border px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
           />
           <button

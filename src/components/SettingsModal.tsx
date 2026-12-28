@@ -151,6 +151,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (Array.isArray(data.items)) {
         await db.items.bulkPut(data.items);
       }
+      if (Array.isArray(data.events)) {
+        await db.events.bulkPut(data.events);
+      }
       onDataImported();
       setStatus({ kind: 'ok', text: 'Backup imported successfully.' });
     } catch {
@@ -206,7 +209,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-amber-400" />
                 <h3 className="text-sm font-semibold text-slate-100">
-                  Interactive Demo Sandbox
+                  {t(lang, 'demoSandboxTitle')}
                 </h3>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
@@ -233,7 +236,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-500/35 hover:bg-amber-500/25 transition"
               >
-                Reset Demo Data
+                {t(lang, 'resetDemoData')}
               </button>
             </section>
           ) : (
@@ -242,35 +245,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center gap-2">
               <Cloud className="w-4 h-4 text-emerald-400" />
               <h3 className="text-sm font-semibold text-slate-100">
-                Google Drive (replaces Supabase)
+                {t(lang, 'driveSectionTitle')}
               </h3>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Your notes, spaces, and annotations live locally in IndexedDB for instant offline
-              speed, and sync to a clean <code className="text-slate-200">StudyHub/</code> folder
-              in your own Google Drive via the <code className="text-slate-200">drive.file</code>{' '}
-              scope.
+              {t(lang, 'driveSectionDesc')}
             </p>
             {serverDrive?.configured && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-emerald-100">
                   {serverDrive.connected ? (
                     <span>
-                      <strong>Permanent Drive active</strong> — syncing silently with zero popups
-                      {serverDrive.hasEnvRefreshToken ? ' (env token).' : ' (local token).'}
+                      <strong>{t(lang, 'drivePermanentActive')}</strong>
+                      {serverDrive.hasEnvRefreshToken ? ' (env).' : ' (local).'}
                     </span>
                   ) : (
-                    <span>
-                      Server OAuth configured. Connect once for{' '}
-                      <strong>permanent auto-sync</strong> across sessions.
-                    </span>
+                    <span>{t(lang, 'driveOAuthReady')}</span>
                   )}
                 </div>
                 <a
                   href="/api/drive/auth"
                   className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition"
                 >
-                  {serverDrive.connected ? 'Reconnect' : 'Connect Permanently'}
+                  {serverDrive.connected
+                    ? t(lang, 'driveReconnect')
+                    : t(lang, 'driveConnectPermanent')}
                 </a>
               </div>
             )}
@@ -278,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-[11px] uppercase tracking-wider text-slate-400">
-                  Google OAuth Client ID
+                  {t(lang, 'driveClientIdLabel')}
                 </label>
                 <input
                   type="text"
@@ -290,7 +289,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] uppercase tracking-wider text-slate-400">
-                  Drive Folder Name
+                  {t(lang, 'driveFolderLabel')}
                 </label>
                 <input
                   type="text"
@@ -366,7 +365,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(e) => setDraft({ ...draft, autoSync: e.target.checked })}
                 className="accent-emerald-500 rounded"
               />
-              Auto-sync changes to Google Drive (quietly, 10s after edits while connected)
+              {t(lang, 'driveAutoSyncLabel')}
             </label>
 
             {progress && (
@@ -378,7 +377,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {draft.lastSyncedAt && (
               <p className="text-[11px] text-slate-500">
-                Last synced: {new Date(draft.lastSyncedAt).toLocaleString()}
+                {t(lang, 'lastSynced')}: {new Date(draft.lastSyncedAt).toLocaleString()}
               </p>
             )}
           </section>
@@ -390,36 +389,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <section className="space-y-3">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-indigo-400" />
-              <h3 className="text-sm font-semibold text-slate-100">Gemini API</h3>
+              <h3 className="text-sm font-semibold text-slate-100">
+                {t(lang, 'geminiSectionTitle')}
+              </h3>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              {IS_DEMO_MODE ? (
-                <>
-                  Without a key, StudyHub uses <strong>simulated demo replies</strong>. Want to test
-                  real chat, OCR, or audio transcription? Paste your own free key from{' '}
-                  <a
-                    href="https://aistudio.google.com/apikey"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-indigo-300 underline"
-                  >
-                    Google AI Studio
-                  </a>{' '}
-                  — calls go <strong>directly from your browser to Google</strong> and never touch
-                  our server.
-                </>
-              ) : (
-                <>
-                  On Render, set <code className="text-slate-200">GEMINI_API_KEY</code> as an
-                  environment variable so the key stays on your Node server. For local testing, you
-                  can also paste a key below.
-                </>
-              )}
+              {IS_DEMO_MODE ? t(lang, 'geminiDemoDesc') : t(lang, 'geminiServerDesc')}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-[11px] uppercase tracking-wider text-slate-400">
-                  API Key (optional override)
+                  {t(lang, 'apiKeyLabel')}
                 </label>
                 <input
                   type="password"
@@ -431,15 +411,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] uppercase tracking-wider text-slate-400">
-                  Model
+                  {t(lang, 'modelLabel')}
                 </label>
                 <select
                   value={draft.geminiModel}
                   onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
                   className="w-full rounded-lg bg-surface border border-surface-border px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
                 >
-                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (recommended)</option>
-                  <option value="gemini-2.5-pro">gemini-2.5-pro (deep reasoning)</option>
+                  <option value="gemini-3.5-flash-lite">
+                    gemini-3.5-flash-lite ({t(lang, 'modelRecommended')})
+                  </option>
+                  <option value="gemini-2.5-pro">
+                    gemini-2.5-pro ({t(lang, 'modelDeepReasoning')})
+                  </option>
                 </select>
               </div>
             </div>

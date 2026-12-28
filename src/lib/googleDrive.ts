@@ -1,4 +1,4 @@
-import type { StudyItem, Space, StoredFile, CategoryGroup } from '../types';
+import type { StudyItem, Space, StoredFile, StudyEvent, CategoryGroup } from '../types';
 import { db, loadSettings, saveSettings } from '../db';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -425,9 +425,10 @@ export async function syncLibraryToDrive(
     ensureFolder(token, 'notes', folderId),
   ]);
 
-  const [spaces, items] = await Promise.all([
+  const [spaces, items, events] = await Promise.all([
     db.spaces.toArray(),
     db.items.toArray(),
+    db.events.toArray(),
   ]);
 
   // Safety guard: never allow an UNRESTORED fresh client to wipe Drive
@@ -504,7 +505,7 @@ export async function syncLibraryToDrive(
         manifestItem = { ...nextItem, content: '' };
       }
     }
-    if (item.type === 'note') {
+    if (item.type === 'note' || item.type === 'link' || item.type === 'youtube') {
       const needsNoteUpload =
         !item.noteDriveFileId || !item.noteSyncedAt || item.updatedAt > item.noteSyncedAt;
       if (needsNoteUpload) {
@@ -514,17 +515,41 @@ export async function syncLibraryToDrive(
           .trim()
           .slice(0, 80);
         const mdFileName = `${safeTitle || 'Note'}.md`;
-        const mdContent = [
+
+        const frontmatter = [
           `---`,
           `title: "${(item.title || '').replace(/"/g, '\\"')}"`,
+          ...(item.type !== 'note' ? [`type: "${item.type}"`] : []),
           `section: "${spaceName(item.spaceId)}"`,
+          ...(item.url ? [`url: "${item.url.replace(/"/g, '\\"')}"`] : []),
           `updated: "${new Date(item.updatedAt).toISOString()}"`,
           `---`,
-          ``,
-          item.content || '',
-        ].join('\n');
+        ];
 
-        onProgress?.(`Syncing note "${item.title}"…`);
+        const bodyParts: string[] = [];
+        if (item.type !== 'note' && item.url) {
+          bodyParts.push(`Source: ${item.url}`);
+        }
+        if (item.content?.trim()) {
+          bodyParts.push(item.content.trim());
+        }
+        if (item.type !== 'note' && item.annotations.length > 0) {
+          const annLines = item.annotations.map((a) => {
+            if (typeof a.timestamp === 'number') {
+              const mins = String(Math.floor(a.timestamp / 60)).padStart(2, '0');
+              const secs = String(Math.floor(a.timestamp % 60)).padStart(2, '0');
+              return `- [${mins}:${secs}] ${a.text}`;
+            }
+            return `- ${a.text}`;
+          });
+          bodyParts.push(`## Annotations\n\n${annLines.join('\n')}`);
+        }
+
+        const mdContent = `${frontmatter.join('\n')}\n\n${
+          item.type === 'note' ? item.content || '' : bodyParts.join('\n\n')
+        }`;
+
+        onProgress?.(`Syncing "${item.title}"…`);
         const noteDriveId = await upsertTextFile(
           token,
           notesFolderId,
@@ -582,6 +607,7 @@ export async function syncLibraryToDrive(
     syncedAt: new Date().toISOString(),
     spaces,
     items: updatedItems,
+    events,
     ...(currentSettings.categories ? { categories: currentSettings.categories } : {}),
   });
 
@@ -626,6 +652,7 @@ export async function restoreLibraryFromDrive(
   const payload = JSON.parse(await indexBlob.text()) as {
     spaces?: Space[];
     items?: StudyItem[];
+    events?: StudyEvent[];
     categories?: CategoryGroup[];
   };
 
@@ -642,10 +669,11 @@ export async function restoreLibraryFromDrive(
 
   const spaces = Array.isArray(payload.spaces) ? payload.spaces : [];
   const items = Array.isArray(payload.items) ? payload.items : [];
+  const events = Array.isArray(payload.events) ? payload.events : null;
 
-  // Mirror Drive's exact spaces & items lists into IndexedDB so sections/subsections/items
-  // deleted on another device are also removed here (instead of staying forever with bulkPut).
-  await db.transaction('rw', db.spaces, db.items, db.files, async () => {
+  // Mirror Drive's exact spaces, items & events lists into IndexedDB so deletions
+  // on another device are also removed here (instead of staying forever with bulkPut).
+  await db.transaction('rw', db.spaces, db.items, db.files, db.events, async () => {
     const driveSpaceIds = new Set(spaces.map((s) => s.id));
     const localSpaces = await db.spaces.toArray();
     const staleSpaceIds = localSpaces
@@ -683,6 +711,20 @@ export async function restoreLibraryFromDrive(
         return remote;
       });
       await db.items.bulkPut(mergedItems);
+    }
+
+    if (events !== null) {
+      const driveEventIds = new Set(events.map((e) => e.id));
+      const localEvents = await db.events.toArray();
+      const staleEventIds = localEvents
+        .filter((e) => !driveEventIds.has(e.id))
+        .map((e) => e.id);
+      if (staleEventIds.length > 0) {
+        await db.events.bulkDelete(staleEventIds);
+      }
+      if (events.length > 0) {
+        await db.events.bulkPut(events);
+      }
     }
   });
 

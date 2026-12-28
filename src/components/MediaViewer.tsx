@@ -4,6 +4,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FilePlus2,
   FileUp,
   Loader2,
   Mic,
@@ -15,6 +16,7 @@ import {
 import type { Annotation, AppSettings, StudyItem } from '../types';
 import { db, uid } from '../db';
 import { askGemini } from '../lib/gemini';
+import { IS_DEMO_MODE } from '../lib/demo';
 import { extractYouTubeId, formatTimestamp } from '../lib/markdown';
 import { t } from '../lib/i18n';
 
@@ -23,6 +25,7 @@ interface MediaViewerProps {
   settings: AppSettings;
   onUpdate: (patch: Partial<StudyItem>) => void;
   onAskGeminiImage?: (dataUrl: string, prompt: string) => void;
+  onCreateNoteFromLink?: (title: string, content: string) => void;
   headerActionsContainer?: HTMLElement | null;
 }
 
@@ -31,12 +34,17 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
   settings,
   onUpdate,
   onAskGeminiImage,
+  onCreateNoteFromLink,
   headerActionsContainer,
 }) => {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [summarizingLink, setSummarizingLink] = useState(false);
+  const [linkSummaryError, setLinkSummaryError] = useState<string | null>(null);
+  const lastAutoTitleRef = useRef<string | null>(null);
+  const linkFetchTimerRef = useRef<number | null>(null);
   const [newNote, setNewNote] = useState('');
   const [newPage, setNewPage] = useState('');
   const [newTime, setNewTime] = useState('');
@@ -281,6 +289,114 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     document.body.removeChild(link);
   };
 
+  const fetchLinkMetadata = async (
+    rawUrl: string
+  ): Promise<{ title?: string; text?: string } | null> => {
+    if (IS_DEMO_MODE) return null;
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const t = localStorage.getItem('studyhub_app_token');
+      if (t) headers['x-app-token'] = t;
+      const res = await fetch('/api/link/preview', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ url: rawUrl }),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as { title?: string; text?: string };
+    } catch {
+      return null;
+    }
+  };
+
+  const canAutoOverwriteTitle = (currentTitle: string) => {
+    const clean = currentTitle.trim();
+    return (
+      !clean ||
+      /^untitled\b/i.test(clean) ||
+      (lastAutoTitleRef.current !== null && clean === lastAutoTitleRef.current)
+    );
+  };
+
+  const handleLinkUrlChange = (nextUrl: string) => {
+    setLinkSummaryError(null);
+    const derived = deriveTitleFromUrl(nextUrl);
+    const patch: Partial<StudyItem> = { url: nextUrl, updatedAt: Date.now() };
+    if (derived && canAutoOverwriteTitle(item.title)) {
+      patch.title = derived;
+      lastAutoTitleRef.current = derived;
+    }
+    onUpdate(patch);
+
+    if (linkFetchTimerRef.current) window.clearTimeout(linkFetchTimerRef.current);
+    const trimmed = nextUrl.trim();
+    if (/^https?:\/\/.+\..+/i.test(trimmed)) {
+      linkFetchTimerRef.current = window.setTimeout(async () => {
+        const meta = await fetchLinkMetadata(trimmed);
+        if (meta?.title && canAutoOverwriteTitle(patch.title || item.title)) {
+          lastAutoTitleRef.current = meta.title;
+          onUpdate({ title: meta.title, updatedAt: Date.now() });
+        }
+      }, 650);
+    }
+  };
+
+  const handleLinkSummarize = async () => {
+    const url = (item.url || '').trim();
+    if (!url || summarizingLink) return;
+    setSummarizingLink(true);
+    setLinkSummaryError(null);
+    try {
+      const meta = await fetchLinkMetadata(url);
+      if (meta?.title && canAutoOverwriteTitle(item.title)) {
+        lastAutoTitleRef.current = meta.title;
+        onUpdate({ title: meta.title, updatedAt: Date.now() });
+      }
+
+      const hasPageText = Boolean(meta?.text && meta.text.length > 80);
+      const langHint =
+        lang === 'pt'
+          ? 'Portuguese'
+          : lang === 'es'
+          ? 'Spanish'
+          : 'English';
+
+      const result = await askGemini({
+        prompt: hasPageText
+          ? `Read this web page and output strictly in this format in its original language (or ${langHint} if unclear):\nTITLE: <short, clear, descriptive title for this page>\n\n<concise bullet points of the main facts and key points>\n\nRules: Output ONLY the "TITLE:" line and the concise bullet points. NO intro phrases (like "Here is a summary" or "Aqui está um resumo"), NO headings (like "Resumo de Estudo"), NO horizontal rules, NO outro or commentary.`
+          : `Look up ${url} and output strictly in this format in ${langHint}:\nTITLE: <short, clear, descriptive title for this page>\n\n<concise bullet points of the main facts and key points>\n\nRules: Output ONLY the "TITLE:" line and the concise bullet points. NO intro phrases, NO headings, NO horizontal rules, NO outro or commentary.`,
+        mode: hasPageText ? 'item' : 'web',
+        contextText: hasPageText
+          ? `URL: ${url}\nTitle: ${meta?.title || item.title}\n\nPAGE CONTENT:\n${meta?.text}`
+          : `URL: ${url}\nTitle: ${item.title}`,
+        settings,
+      });
+
+      const rawReply = result.reply.trim();
+      let aiTitle: string | null = null;
+      let summary = rawReply;
+      const titleLineMatch = rawReply.match(/^TITLE:\s*(.+?)(?:\r?\n+([\s\S]*))?$/i);
+      if (titleLineMatch) {
+        aiTitle = titleLineMatch[1].replace(/^["'*#]+|["'*]+$/g, '').trim().slice(0, 120);
+        summary = (titleLineMatch[2] || '').trim();
+      }
+
+      const patch: Partial<StudyItem> = {
+        content: summary,
+        updatedAt: Date.now(),
+      };
+      if (aiTitle) {
+        patch.title = aiTitle;
+        lastAutoTitleRef.current = aiTitle;
+      }
+      onUpdate(patch);
+    } catch (err: any) {
+      setLinkSummaryError(err?.message || 'Failed to summarize link.');
+    } finally {
+      setSummarizingLink(false);
+    }
+  };
+
   const handleAudioTranscribe = async () => {
     if (!item.blobKey || transcribing) return;
     setTranscribing(true);
@@ -461,7 +577,9 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
             <div className="rounded-xl border border-surface-border bg-surface-raised p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-100">Lecture / Voice Audio</h3>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    {t(lang, 'lectureAudio')}
+                  </h3>
                   <p className="text-xs text-slate-400">
                     {item.fileName || 'Record straight from your mic or upload an audio file.'}
                   </p>
@@ -480,7 +598,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                       ) : (
                         <Sparkles className="w-3.5 h-3.5" />
                       )}
-                      {transcribing ? 'Transcribing…' : 'Transcribe Audio'}
+                      {transcribing ? t(lang, 'transcribing') : t(lang, 'transcribeAudio')}
                     </button>
                   )}
                   <button
@@ -493,7 +611,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                     }`}
                   >
                     {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                    {recording ? 'Stop Recording' : 'Record Mic'}
+                    {recording ? t(lang, 'stopRecording') : t(lang, 'recordMic')}
                   </button>
                   <button
                     type="button"
@@ -501,7 +619,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/30"
                   >
                     <FileUp className="w-3.5 h-3.5" />
-                    Upload
+                    {t(lang, 'upload')}
                   </button>
                 </div>
               </div>
@@ -515,7 +633,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
 
             <div className="space-y-2">
               <label className="block text-center text-xs uppercase tracking-wider text-slate-400 font-medium">
-                Transcription
+                {t(lang, 'transcription')}
               </label>
               <textarea
                 value={item.transcript || ''}
@@ -578,7 +696,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                 <input
                   type="url"
                   value={item.url || ''}
-                  onChange={(e) => onUpdate({ url: e.target.value, updatedAt: Date.now() })}
+                  onChange={(e) => handleLinkUrlChange(e.target.value)}
                   placeholder="https://..."
                   className="flex-1 rounded-lg bg-surface border border-surface-border px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
                 />
@@ -587,15 +705,54 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                     href={item.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium shrink-0"
                   >
-                    Open <ExternalLink className="w-3.5 h-3.5" />
+                    {t(lang, 'openBtn')} <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
               </div>
+              {linkSummaryError && (
+                <p className="text-xs text-rose-400">{linkSummaryError}</p>
+              )}
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs uppercase tracking-wider text-slate-400">Notes</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs uppercase tracking-wider text-slate-400">
+                  {t(lang, 'notesLabel')}
+                </label>
+                <div className="flex items-center gap-2">
+                  {item.content.trim() && onCreateNoteFromLink && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sourceLine = item.url?.trim()
+                          ? `Source: [${item.title}](${item.url.trim()})\n\n`
+                          : '';
+                        onCreateNoteFromLink(item.title, `${sourceLine}${item.content.trim()}\n`);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25 transition"
+                    >
+                      <FilePlus2 className="w-3.5 h-3.5" />
+                      {t(lang, 'geminiCreateNote')}
+                    </button>
+                  )}
+                  {item.url?.trim() && (
+                    <button
+                      type="button"
+                      onClick={handleLinkSummarize}
+                      disabled={summarizingLink}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 hover:bg-indigo-500/30 disabled:opacity-60 transition"
+                    >
+                      {summarizingLink ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {summarizingLink ? t(lang, 'summarizingLink') : t(lang, 'summarizeLink')}
+                    </button>
+                  )}
+                </div>
+              </div>
               <textarea
                 value={item.content}
                 onChange={(e) => onUpdate({ content: e.target.value, updatedAt: Date.now() })}
@@ -657,7 +814,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
           {item.annotations.length === 0 && (
             <p className="text-xs text-slate-500 italic p-2">
-              No annotations yet. Add highlights, page refs, or timestamps below.
+              {t(lang, 'noAnnotationsYet')}
             </p>
           )}
           {item.annotations.map((ann) => (
@@ -726,7 +883,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addAnnotation();
             }}
-            placeholder="Add annotation… (Ctrl+Enter)"
+            placeholder={t(lang, 'addAnnotationPlaceholder')}
             rows={2}
             className="w-full rounded-md bg-surface border border-surface-border px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
           />
@@ -755,4 +912,35 @@ function parseTimeInput(raw: string): number | undefined {
   }
   const n = Number(s);
   return Number.isNaN(n) ? undefined : n;
+}
+
+function deriveTitleFromUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const segments = parsed.pathname
+      .split('/')
+      .filter(Boolean)
+      .map((seg) => {
+        try {
+          return decodeURIComponent(seg);
+        } catch {
+          return seg;
+        }
+      });
+    const last = segments[segments.length - 1];
+    if (last && !/^(index|home)\.(html?|php)$/i.test(last)) {
+      const cleaned = last
+        .replace(/\.(html?|php|aspx?)$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .replace(/:\s*/g, ': ')
+        .trim();
+      if (cleaned.length >= 2) {
+        return `${cleaned} (${host})`.slice(0, 120);
+      }
+    }
+    return host || null;
+  } catch {
+    return null;
+  }
 }

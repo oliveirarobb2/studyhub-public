@@ -417,6 +417,100 @@ app.get('/api/drive/token', requireAuth, async (_req, res) => {
   }
 });
 
+// ---------- Web Link Preview & Text Extraction (for Link title + AI summary) ----------
+
+function isPrivateOrLocalHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  if (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '::1' ||
+    h === '0.0.0.0' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(h)) {
+    return true;
+  }
+  return false;
+}
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+app.post('/api/link/preview', requireAuth, async (req, res) => {
+  try {
+    const rawUrl = String(req.body?.url || '').trim();
+    if (!rawUrl) return res.status(400).json({ error: 'URL is required.' });
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid URL.' });
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Only http/https URLs are supported.' });
+    }
+    if (isPrivateOrLocalHost(parsed.hostname)) {
+      return res.status(400).json({ error: 'Local or private network URLs are not allowed.' });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    let upstream;
+    try {
+      upstream = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'StudyHubLinkFetcher/1.0 (+https://github.com/oliveirarobb2/studyhub-public)',
+          Accept: 'text/html, text/plain;q=0.9, */*;q=0.5',
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `Could not fetch page (${upstream.status}).` });
+    }
+
+    const rawHtml = (await upstream.text()).slice(0, 500_000);
+    const ogMatch =
+      rawHtml.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+      rawHtml.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
+    const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = decodeHtmlEntities((ogMatch?.[1] || titleMatch?.[1] || '').replace(/\s+/g, ' ').trim()).slice(0, 160);
+
+    const text = decodeHtmlEntities(
+      rawHtml
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    ).slice(0, 28_000);
+
+    return res.json({ title, text });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to fetch link metadata.' });
+  }
+});
+
 // ---------- Gemini Proxy ----------
 
 app.post('/api/gemini', requireAuth, async (req, res) => {

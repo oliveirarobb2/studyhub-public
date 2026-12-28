@@ -82,6 +82,25 @@ export interface StoredFile {
   updatedAt: number;
 }
 
+export type StudyEventKind = 'study' | 'exam' | 'assignment' | 'review';
+
+export interface StudyEvent {
+  id: string;
+  /** ISO date YYYY-MM-DD */
+  date: string;
+  title: string;
+  description?: string;
+  /** Optional time label e.g. "14:00" */
+  time?: string;
+  kind: StudyEventKind;
+  /** Optional linked Space/Section ID */
+  spaceId?: string;
+  color?: string;
+  completed: boolean;
+  aiGenerated?: boolean;
+  createdAt: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'model';

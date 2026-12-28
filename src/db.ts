@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Space, StudyItem, StoredFile, AppSettings } from './types';
+import type { Space, StudyItem, StoredFile, StudyEvent, AppSettings } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { buildDemoSeed, IS_DEMO_MODE } from './lib/demo';
 
@@ -7,6 +7,7 @@ class StudyHubDB extends Dexie {
   spaces!: Table<Space, string>;
   items!: Table<StudyItem, string>;
   files!: Table<StoredFile, string>;
+  events!: Table<StudyEvent, string>;
 
   constructor() {
     super(IS_DEMO_MODE ? 'studyhub_demo_db' : 'studyhub_db');
@@ -14,6 +15,12 @@ class StudyHubDB extends Dexie {
       spaces: 'id, category, name, createdAt',
       items: 'id, spaceId, type, title, pinned, updatedAt, *tags',
       files: 'id, name, updatedAt',
+    });
+    this.version(2).stores({
+      spaces: 'id, category, name, createdAt',
+      items: 'id, spaceId, type, title, pinned, updatedAt, *tags',
+      files: 'id, name, updatedAt',
+      events: 'id, date, spaceId, completed, createdAt',
     });
   }
 }
@@ -214,10 +221,11 @@ Where $\\eta > 0$ is the learning rate.
 
 export async function resetDemoData(): Promise<void> {
   if (!IS_DEMO_MODE) return;
-  await db.transaction('rw', db.spaces, db.items, db.files, async () => {
+  await db.transaction('rw', db.spaces, db.items, db.files, db.events, async () => {
     await db.spaces.clear();
     await db.items.clear();
     await db.files.clear();
+    await db.events.clear();
   });
   const { spaces, items } = buildDemoSeed();
   await db.spaces.bulkAdd(spaces);
@@ -225,18 +233,20 @@ export async function resetDemoData(): Promise<void> {
 }
 
 /**
- * Exports all spaces + metadata + notes as a single portable JSON backup
+ * Exports all spaces + metadata + notes + calendar events as a single portable JSON backup
  * (and also useful for syncing index.json to Google Drive).
  */
 export async function exportLibraryIndex() {
-  const [spaces, items] = await Promise.all([
+  const [spaces, items, events] = await Promise.all([
     db.spaces.toArray(),
     db.items.toArray(),
+    db.events.toArray(),
   ]);
   return {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     spaces,
     items,
+    events,
   };
 }

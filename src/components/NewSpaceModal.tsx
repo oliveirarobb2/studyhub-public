@@ -177,7 +177,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
                   </div>
                   <div className="space-y-0.5">
                     <p className="text-xs font-semibold text-slate-100">
-                      Delete {sectionLabel} only &mdash; move files up
+                      {t(language, 'deleteSectionOnly')}
                     </p>
                     <p className="text-[11px] text-slate-400 leading-relaxed">
                       Items move up to{' '}
@@ -200,7 +200,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
                   </div>
                   <div className="space-y-0.5">
                     <p className="text-xs font-semibold text-rose-200">
-                      Delete {sectionLabel} &amp; all contents
+                      {t(language, 'deleteSectionAll')}
                     </p>
                     <p className="text-[11px] text-slate-400 leading-relaxed">
                       Permanently deletes this {sectionLabel}
@@ -219,7 +219,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
               </>
             ) : (
               <p className="text-xs text-slate-300">
-                Are you sure you want to permanently delete this empty {sectionLabel}?
+                {t(language, 'emptySectionConfirm')}
               </p>
             )}
           </div>
@@ -230,7 +230,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
               onClick={() => setConfirmingDelete(false)}
               className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-surface-hover"
             >
-              Back
+              {t(language, 'back')}
             </button>
             {!hasContents && (
               <button
@@ -238,7 +238,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
                 onClick={() => confirmDeleteWithMode('delete-all')}
                 className="px-4 py-1.5 rounded-lg text-xs font-medium bg-rose-500 hover:bg-rose-400 text-white"
               >
-                Delete
+                {t(language, 'delete')}
               </button>
             )}
           </div>
@@ -304,7 +304,9 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
           )}
 
           <div className="space-y-1">
-            <label className="text-[11px] uppercase tracking-wider text-slate-400">Title</label>
+            <label className="text-[11px] uppercase tracking-wider text-slate-400">
+              {t(language, 'title')}
+            </label>
             <input
               autoFocus
               type="text"
@@ -321,7 +323,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
 
           <div className="space-y-1">
             <label className="text-[11px] uppercase tracking-wider text-slate-400">
-              Description (optional)
+              {t(language, 'descriptionOptional')}
             </label>
             <textarea
               value={description}
@@ -333,7 +335,9 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] uppercase tracking-wider text-slate-400">Color</label>
+            <label className="text-[11px] uppercase tracking-wider text-slate-400">
+              {t(language, 'color')}
+            </label>
             <div className="flex items-center gap-2">
               {COLORS.map((c) => (
                 <button
@@ -359,7 +363,7 @@ export const NewSpaceModal: React.FC<NewSpaceModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-rose-300 hover:bg-rose-500/15 transition"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Delete
+                {t(language, 'delete')}
               </button>
             )}
           </div>

@@ -7,15 +7,16 @@ Quick reference for continuing development on StudyHub in a fresh session.
 | Path | Responsibility |
 | :--- | :--- |
 | `src/App.tsx` | Main 3-column workspace, sidebar navigation, dynamic categories & drag-and-drop ordering, global search (`Ctrl+K`), theme toggle (`dark` / `light` / `gray`), single-tab lock, and Google Drive auto-sync orchestration. |
-| `src/types.ts` | Core TypeScript types (`Space`, `CategoryGroup`, `StudyItem`, `StoredFile`, `AppSettings`, `DEFAULT_CATEGORIES`, `DEFAULT_SETTINGS`). |
-| `src/db.ts` | Dexie (IndexedDB) schema (`spaces`, `items`, `files`), `loadSettings` / `saveSettings`, seed data, and JSON export helper. |
-| `src/lib/googleDrive.ts` | Google Drive v3 sync (`syncLibraryToDrive`) and restore (`restoreLibraryFromDrive`). Incremental uploads for binaries (`!driveFileId`), canvases (`updatedAt > canvasSyncedAt`), and markdown notes (`updatedAt > noteSyncedAt`). Persists `categories` and `Space.order` in `index.json`. |
+| `src/types.ts` | Core TypeScript types (`Space`, `CategoryGroup`, `StudyItem`, `StudyEvent`, `StoredFile`, `AppSettings`, `DEFAULT_CATEGORIES`, `DEFAULT_SETTINGS`). |
+| `src/db.ts` | Dexie v2 (IndexedDB) schema (`spaces`, `items`, `files`, `events`), `loadSettings` / `saveSettings`, seed data, and JSON export helper. |
+| `src/lib/googleDrive.ts` | Google Drive v3 sync (`syncLibraryToDrive`) and restore (`restoreLibraryFromDrive`). Incremental uploads for binaries (`!driveFileId`), canvases (`updatedAt > canvasSyncedAt`), and `.md` mirrors for `note`, `link`, and `youtube` items (`updatedAt > noteSyncedAt`). Persists `categories`, `Space.order`, and `events` in `index.json`. |
 | `src/lib/markdown.ts` | `renderMarkdownWithMath` (Marked GFM + KaTeX + `[[Wiki-links]]` + `%%SHINDENT%%` + DOMPurify). Preserves `|` table lines. |
 | `src/lib/exportPdf.ts` | Vector PDF export via print window with light paper overrides, KaTeX styles, and full table borders. |
 | `src/lib/mathEval.ts` | Zero-dependency recursive-descent scientific expression evaluator + `findRealRoots` numerical root finder (`f(x) = 0`). |
 | `src/lib/i18n.ts` | UI translations (`en`, `pt`, `es`) via `t(lang, key)`. |
 | `src/components/NoteEditor.tsx` | Markdown + LaTeX editor with resizable Split pane, live full-size preview in new browser tab (`Open Tab`), PDF export, and indent toggle. |
-| `src/components/MediaViewer.tsx` | Viewer for PDFs (`Open in Window`), Images (`Download`, OCR), Audio (record + verbatim Gemini transcription), YouTube, and Links, with top-bar action portal and resizable Annotations panel. |
+| `src/components/MediaViewer.tsx` | Viewer for PDFs (`Open in Window`), Images (`Download`, OCR), Audio (record + verbatim Gemini transcription), YouTube, and Links (auto-title via `/api/link/preview`, concise AI summary replacing notes & refining title, `Create Note`), with top-bar action portal and resizable Annotations panel. |
+| `src/components/CalendarView.tsx` | Monthly Study Calendar (`nav === 'calendar'`) with manual event CRUD, section filtering, and AI Syllabus Planner (`PDF`/`Image`/`TXT`/`MD` upload or paste → Gemini JSON schedule → review & bulk add). |
 | `src/components/CalculatorWidget.tsx` | Floating draggable, vertically resizable Scientific Calculator + multi-function Grapher (`f(x)`), auto-closing function parens, equation root solver + auto-plot, and export to active section (Markdown table / PNG). |
 | `src/components/NewSpaceModal.tsx` | Create/edit Space or Subsection (category `<select>` dropdown) + in-modal delete confirmation (`move-up` vs `delete-all`). |
 | `src/components/CategoryModal.tsx` | Create/edit/delete top-level categories (`Classes`, `Topics`, `Projects`, or custom) with move/delete-all choice. |
@@ -23,7 +24,7 @@ Quick reference for continuing development on StudyHub in a fresh session.
 | `src/components/CanvasEditor.tsx` | Stylus handwriting canvas + Gemini Vision OCR. |
 | `src/components/GeminiDrawer.tsx` | Right-side AI assistant drawer (`item` / `library` / `web`). |
 | `src/index.css` | Tailwind layers, CSS-variable themes (`[data-theme='dark' | 'gray' | 'light']`), and `.markdown-preview` styles including tables. |
-| `server/index.js` | Express server: SPA static serving, optional password + RFC 6238 TOTP 2FA, permanent Google Drive OAuth (`/api/drive/*`), Gemini proxy (`/api/gemini`), and `/demo` rate limiter. |
+| `server/index.js` | Express server: SPA static serving, optional password + RFC 6238 TOTP 2FA, permanent Google Drive OAuth (`/api/drive/*`), SSRF-safe web link metadata/text extractor (`/api/link/preview`), Gemini proxy (`/api/gemini`), and `/demo` rate limiter. |
 
 ## Key Design Invariants
 

@@ -37,6 +37,9 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
   - Resizable split Write/Preview Markdown editor with **KaTeX** inline (`$...$`) and block (`$$...$$`) equations, GFM **tables with full grid borders**, math snippet toolbar, clickable `[[Wiki-links]]`, first-line paragraph indentation + `Tab` / `Shift+Tab`.
   - **Open Tab:** opens a live-updating, full-size preview of the note in a separate browser tab (follows edits and theme changes in real time).
   - **Vector PDF export** preserving equations, paragraph indents, and table borders.
+- **Study Calendar & AI Syllabus Planner:**
+  - Monthly study calendar accessible right next to the search bar with manual event creation/editing (`Study`, `Exam`, `Assignment`, `Review`), completion tracking, section filters, and Google Drive sync.
+  - **AI Plan from Syllabus:** upload a course syllabus (`PDF`, `Image`, `.txt`, `.md`) or paste its text, choose your date range and available study days, and let Gemini allocate topics and exam reviews across dates — with a checkbox preview before adding to the calendar.
 - **Floating Scientific Calculator & Function Grapher:**
   - Draggable, vertically resizable floating window with `DEG`/`RAD` toggle, auto-closing function parentheses, and clickable history.
   - **Equation Root Solver (`f(x) = 0`):** type any expression with `x` (e.g. `x^2 - 4`, `cos(x)`, `2x + 1 = 5`) to compute real roots and automatically plot the curve with highlighted root markers on the **Graph** tab.
@@ -47,7 +50,8 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
   - Drag-and-drop upload for PDFs, audio (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), images, and `.md`/`.txt` notes, plus a **resizable Annotations & Notes panel** on all media views.
   - **PDFs:** embedded viewer with page-numbered annotations (`p.12`), **Open in Window** for distraction-free reading in a separate window, and native Gemini PDF reading.
   - **Audio:** live mic recorder, upload, playback with clickable timestamp annotations, and one-click **verbatim transcription** straight into the searchable **Transcription** box.
-  - **YouTube:** embedded player with clickable `mm:ss` timestamp annotations.
+  - **YouTube:** embedded player with clickable `mm:ss` timestamp annotations (mirrored as `.md` in Drive `notes/`).
+  - **Web Links:** automatic title detection from URL/page metadata, one-click concise **AI summary** (auto-refining the title and replacing notes), and one-click **Create Note** (also mirrored as `.md` in Drive `notes/`).
   - **Images / Whiteboards:** full-size viewer + one-click **Download** and **Extract Text / LaTeX**.
 - **Themes & Languages:**
   - One-click theme switcher in the header cycling between **Dark**, **Light**, and **Gray** themes.
@@ -72,9 +76,9 @@ Everything lives in plain, human-readable files inside your own Google Drive —
 
 ```text
 StudyHub/
-├── index.json   # Complete manifest (categories, spaces & custom order, items, annotations, Drive IDs)
+├── index.json   # Complete manifest (categories, spaces & custom order, items, calendar events, annotations, Drive IDs)
 ├── files/       # Original PDFs, photos, audio files & composited canvas PNGs (uploaded incrementally)
-└── notes/       # Human-readable .md mirrors for every note (incremental via noteSyncedAt)
+└── notes/       # Human-readable .md mirrors for notes, web links, and YouTube items (incremental via noteSyncedAt)
 ```
 
 Local **IndexedDB** (Dexie) caches your library for instant offline speed, while edits auto-sync incrementally to Google Drive (only new binaries and modified canvases/notes are uploaded, and deletions move Drive files safely to **Google Drive Trash**).

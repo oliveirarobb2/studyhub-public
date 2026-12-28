@@ -26,15 +26,30 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
 
 ## Key Features
 
-- **Structured Organization:** Organize materials into **Classes**, **Topics**, and **Projects** with unlimited nested **Subsections** (`parentId`), clickable breadcrumbs, rolled-up item counts, **Pinned**, and **Sketch** (for unassigned items).
-- **Notes + Live LaTeX:** Split Write/Preview Markdown editor with **KaTeX** inline (`$...$`) and block (`$$...$$`) equations, math snippet toolbar, clickable `[[Wiki-links]]`, first-line paragraph indentation + `Tab` / `Shift+Tab`, and **vector PDF export**.
+- **Structured & Customizable Organization:**
+  - Create, rename, recolor, re-icon, and delete top-level categories (**Classes**, **Topics**, **Projects**, or custom categories) with unlimited nested **Subsections** (`parentId`), clickable breadcrumbs, rolled-up item counts, **Pinned**, and **Sketch** (for unassigned items).
+  - **Drag-and-drop reordering** for top-level categories and sibling sections/subsections (strictly within their parent/root), with custom order (`order`) persisted locally and synced to Google Drive.
+  - **Safe section/subsection deletion:** choose between deleting only the section (moving files up to the parent section or Sketch) or deleting the section along with all nested subsections, items, and Drive files.
+  - **Global Search (`Ctrl+K`):** searches across both **Sections** (accent-insensitive, click to jump straight in) and all study items.
+- **Notes + Live LaTeX:**
+  - Resizable split Write/Preview Markdown editor with **KaTeX** inline (`$...$`) and block (`$$...$$`) equations, GFM **tables with full grid borders**, math snippet toolbar, clickable `[[Wiki-links]]`, first-line paragraph indentation + `Tab` / `Shift+Tab`.
+  - **Open Tab:** opens a live-updating, full-size preview of the note in a separate browser tab (follows edits and theme changes in real time).
+  - **Vector PDF export** preserving equations, paragraph indents, and table borders.
+- **Floating Scientific Calculator & Function Grapher:**
+  - Draggable, vertically resizable floating window with `DEG`/`RAD` toggle, auto-closing function parentheses, and clickable history.
+  - **Equation Root Solver (`f(x) = 0`):** type any expression with `x` (e.g. `x^2 - 4`, `cos(x)`, `2x + 1 = 5`) to compute real roots and automatically plot the curve with highlighted root markers on the **Graph** tab.
+  - **Interactive Grapher:** plots up to 5 simultaneous `f(x)` curves with drag-to-pan, scroll-to-zoom, and hover `(x, y)` coordinates.
+  - **Save to Section:** one-click export of the full calculation history as a Markdown table note, or the plotted graph as a PNG image, directly into the active section.
 - **Handwriting Canvas:** Pressure-sensitive stylus canvas (pen, highlighter, eraser, colors, size, undo/redo) with **grid / lined / blank** paper backgrounds. Saves composited dark-background PNGs to Google Drive and converts handwriting to LaTeX via Gemini Vision.
 - **PDF, Audio, YouTube, Photos & Links:**
-  - Drag-and-drop upload for PDFs, audio (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), images, and `.md`/`.txt` notes.
-  - **PDFs:** embedded viewer with page-numbered annotations (`p.12`) — Gemini reads the open PDF natively.
+  - Drag-and-drop upload for PDFs, audio (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), images, and `.md`/`.txt` notes, plus a **resizable Annotations & Notes panel** on all media views.
+  - **PDFs:** embedded viewer with page-numbered annotations (`p.12`), **Open in Window** for distraction-free reading in a separate window, and native Gemini PDF reading.
   - **Audio:** live mic recorder, upload, playback with clickable timestamp annotations, and one-click **verbatim transcription** straight into the searchable **Transcription** box.
   - **YouTube:** embedded player with clickable `mm:ss` timestamp annotations.
-  - **Images / Whiteboards:** full-size viewer + one-click **Extract Text / LaTeX**.
+  - **Images / Whiteboards:** full-size viewer + one-click **Download** and **Extract Text / LaTeX**.
+- **Themes & Languages:**
+  - One-click theme switcher in the header cycling between **Dark**, **Light**, and **Gray** themes.
+  - Interface available in **English**, **Português**, and **Español** (configurable in Settings).
 - **Embedded Gemini Study Assistant:**
   - **This Item** (natively attaches open PDFs, images, or audio), **My Library** (searches notes, transcripts & annotations), and **Web** (Google Search grounding).
   - One-click **Create Note**, **Insert into note**, and **Save to Transcript**.
@@ -55,12 +70,14 @@ Everything lives in plain, human-readable files inside your own Google Drive —
 
 ```text
 StudyHub/
-├── index.json   # Complete manifest (spaces, subsections, metadata, annotations, Drive IDs)
-├── files/       # Original PDFs, photos, audio files & composited canvas PNGs
-└── notes/       # Human-readable .md mirrors for every note
+├── index.json   # Complete manifest (categories, spaces & custom order, items, annotations, Drive IDs)
+├── files/       # Original PDFs, photos, audio files & composited canvas PNGs (uploaded incrementally)
+└── notes/       # Human-readable .md mirrors for every note (incremental via noteSyncedAt)
 ```
 
-Local **IndexedDB** (Dexie) caches your library for instant offline speed, while edits auto-sync quietly to Google Drive (and deletions move Drive files safely to **Google Drive Trash**).
+Local **IndexedDB** (Dexie) caches your library for instant offline speed, while edits auto-sync incrementally to Google Drive (only new binaries and modified canvases/notes are uploaded, and deletions move Drive files safely to **Google Drive Trash**).
+
+For a technical map of the codebase and sync invariants, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 

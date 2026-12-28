@@ -418,15 +418,15 @@ export default function App() {
     setServerDriveConnected(status.connected);
 
     const localItemCount = await db.items.count();
-    const alreadyRestored = localStorage.getItem('studyhub_drive_restored') === 'true';
 
-    // On a fresh browser / private tab / new device where permanent Drive OAuth is active,
-    // automatically pull your real library from Drive instead of seeding dummy notes!
-    if (status.connected && (!alreadyRestored || localItemCount === 0)) {
+    // Whenever permanent Drive OAuth is connected, ALWAYS pull the latest snapshot from Drive
+    // on startup — even if this browser has older cached data — so stale browsers never
+    // overwrite newer Drive changes on the first edit.
+    if (status.connected) {
       const versionAtStart = dirtyVersionRef.current;
       try {
         setDriveSyncState('syncing');
-      syncStateRef.current = 'syncing';
+        syncStateRef.current = 'syncing';
         const res = await restoreLibraryFromDrive(
           '',
           settingsRef.current.driveFolderName || 'StudyHub',
@@ -435,15 +435,19 @@ export default function App() {
         );
         if (res.aborted) {
           setDriveSyncState('dirty');
+          syncStateRef.current = 'dirty';
+          await reloadData();
           return;
         }
         localStorage.setItem('studyhub_drive_restored', 'true');
         setDriveSyncState('idle');
+        syncStateRef.current = 'idle';
         await reloadData();
         return;
       } catch {
         // No index.json yet in Drive or offline — fall through safely without wiping anything
         setDriveSyncState('idle');
+        syncStateRef.current = 'idle';
       }
     }
 

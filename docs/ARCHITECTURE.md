@@ -29,6 +29,7 @@ Quick reference for continuing development on StudyHub in a fresh session.
 ## Key Design Invariants
 
 1. **Google Drive Sync & Race-Condition Safety:**
+   - On startup (`hydrateFromDriveIfConnected`), whenever permanent Drive OAuth is connected, StudyHub **always pulls the latest snapshot from Google Drive before rendering the workspace** (falling back cleanly to local IndexedDB if offline), preventing stale browsers from ever overwriting newer Drive data.
    - `runDriveSync` always merges `driveFolderId` and `lastSyncedAt` onto `settingsRef.current` (never a stale pre-await snapshot) so concurrent local edits (like category reordering) are never reverted.
    - `dirtyVersionRef` and `lastLocalChangeAtRef` prevent `pullOnFocus` from overwriting recent local edits or deletions.
    - `deleteSpace(id, 'delete-all')` and `deleteCategory(id, 'delete-all')` delete items + `db.files` blobs locally; `syncLibraryToDrive` then moves orphaned Drive `files/` and `notes/` entries to Google Drive Trash (when `studyhub_drive_restored === 'true'`).

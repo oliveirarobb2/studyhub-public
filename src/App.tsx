@@ -163,6 +163,36 @@ export default function App() {
   };
 
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const calendarReturnRef = useRef<{ nav: NavFilter; activeItemId: string | null } | null>(null);
+
+  const openCalendar = () => {
+    if (nav !== 'calendar' || activeItemId !== null) {
+      calendarReturnRef.current = {
+        nav: nav === 'calendar' ? (calendarReturnRef.current?.nav ?? 'all') : nav,
+        activeItemId,
+      };
+    }
+    setNav('calendar');
+    setActiveItemId(null);
+  };
+
+  const closeCalendar = () => {
+    const prev = calendarReturnRef.current;
+    calendarReturnRef.current = null;
+    if (!prev) {
+      setNav('all');
+      return;
+    }
+    const isBuiltInNav = prev.nav === 'all' || prev.nav === 'pinned' || prev.nav === 'sketch';
+    const nextNav: NavFilter =
+      isBuiltInNav || spaces.some((s) => s.id === prev.nav) ? prev.nav : 'all';
+    const nextItemId =
+      prev.activeItemId && items.some((i) => i.id === prev.activeItemId)
+        ? prev.activeItemId
+        : null;
+    setNav(nextNav);
+    setActiveItemId(nextItemId);
+  };
   const [itemHeaderActionsEl, setItemHeaderActionsEl] = useState<HTMLDivElement | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
@@ -1316,6 +1346,40 @@ export default function App() {
     scheduleAutoSync(800);
   };
 
+  const deleteSyllabusAndEvents = async (sourceItemId: string) => {
+    const target = items.find((i) => i.id === sourceItemId);
+    const linkedIds = events
+      .filter((e) => e.sourceItemId === sourceItemId)
+      .map((e) => e.id);
+    if (!target && linkedIds.length === 0) return;
+
+    // Block background focus-pull before confirm() steals & restores window focus
+    lastLocalChangeAtRef.current = Date.now();
+    const confirmMsg = tr(lang, 'deleteSyllabusConfirm')
+      .replace('{title}', target?.title || '')
+      .replace('{count}', String(linkedIds.length));
+    if (!confirm(confirmMsg)) return;
+
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+
+    if (linkedIds.length > 0) {
+      const linkedSet = new Set(linkedIds);
+      setEvents((prev) => prev.filter((e) => !linkedSet.has(e.id)));
+    }
+    if (target) {
+      setItems((prev) => prev.filter((i) => i.id !== sourceItemId));
+      if (activeItemId === sourceItemId) setActiveItemId(null);
+    }
+
+    await Promise.all([
+      ...(linkedIds.length > 0 ? [db.events.bulkDelete(linkedIds)] : []),
+      ...(target?.blobKey ? [db.files.delete(target.blobKey)] : []),
+      ...(target ? [db.items.delete(sourceItemId)] : []),
+    ]);
+    scheduleAutoSync(800);
+  };
+
   const spaceById = (id: string) =>
     id === SKETCH_SPACE_ID
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
@@ -1460,10 +1524,9 @@ export default function App() {
             type="button"
             onClick={() => {
               if (nav === 'calendar' && !activeItemId) {
-                setNav('all');
+                closeCalendar();
               } else {
-                setNav('calendar');
-                setActiveItemId(null);
+                openCalendar();
               }
             }}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
@@ -2203,8 +2266,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setPendingResyncItemId(activeItem.id);
-                        setActiveItemId(null);
-                        setNav('calendar');
+                        openCalendar();
                       }}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
                     >
@@ -2267,13 +2329,16 @@ export default function App() {
               onDeleteEvent={deleteCalendarEvent}
               onSaveSyllabusFile={saveSyllabusFileAsItem}
               onApplySyllabusSchedule={applySyllabusSchedule}
+              onDeleteSyllabusAndEvents={deleteSyllabusAndEvents}
               onOpenSpace={(spaceId) => {
+                calendarReturnRef.current = null;
                 setNav(spaceId);
                 setActiveItemId(null);
               }}
               onOpenItem={(itemId) => {
                 setActiveItemId(itemId);
               }}
+              onClose={closeCalendar}
             />
           ) : (
             /* Space / Library browser */

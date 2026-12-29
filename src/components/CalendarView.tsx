@@ -48,8 +48,10 @@ interface CalendarViewProps {
     config: NonNullable<StudyItem['syllabusPlanConfig']>,
     replacePending: boolean
   ) => Promise<void> | void;
+  onDeleteSyllabusAndEvents: (sourceItemId: string) => Promise<void> | void;
   onOpenSpace: (spaceId: string) => void;
   onOpenItem: (itemId: string) => void;
+  onClose?: () => void;
 }
 
 const KIND_STYLES: Record<StudyEventKind, { badge: string; dot: string }> = {
@@ -128,8 +130,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onDeleteEvent,
   onSaveSyllabusFile,
   onApplySyllabusSchedule,
+  onDeleteSyllabusAndEvents,
   onOpenSpace,
   onOpenItem,
+  onClose,
 }) => {
   const todayIso = useMemo(() => toIsoDate(new Date()), []);
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => {
@@ -701,6 +705,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <Sparkles className="w-3.5 h-3.5" />
             {t(language, 'aiSyllabusPlan')}
           </button>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg bg-surface border border-surface-border text-slate-400 hover:text-white hover:bg-surface-hover transition"
+              title={t(language, 'close')}
+              aria-label={t(language, 'close')}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -735,15 +751,26 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   setAiModalOpen(true);
                   void loadExistingItemIntoPlanner(srcItem.id);
                 }}
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium transition ${
+                className={`inline-flex items-center justify-center p-1 rounded transition ${
                   isModified
                     ? 'bg-amber-500/25 text-amber-200 hover:bg-amber-500/35'
                     : 'bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25'
                 }`}
-                title={t(language, 'updateScheduleWithAi')}
+                title={t(language, 'reSyncSchedule')}
+                aria-label={t(language, 'reSyncSchedule')}
               >
-                <RefreshCw className="w-2.5 h-2.5" />
-                {t(language, 'reSyncSchedule')}
+                <RefreshCw className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void onDeleteSyllabusAndEvents(srcItem.id);
+                }}
+                className="inline-flex items-center justify-center p-1 rounded bg-rose-500/10 text-rose-300 hover:bg-rose-500/25 hover:text-rose-200 transition"
+                title={t(language, 'deleteSyllabusAndTasks')}
+                aria-label={t(language, 'deleteSyllabusAndTasks')}
+              >
+                <X className="w-3 h-3" />
               </button>
             </div>
           ))}

@@ -6,7 +6,7 @@ Quick reference for continuing development on StudyHub in a fresh session.
 
 | Path | Responsibility |
 | :--- | :--- |
-| `src/App.tsx` | Main 3-column workspace, sidebar navigation, dynamic categories & drag-and-drop ordering, global search (`Ctrl+K`), theme toggle (`dark` / `light` / `gray`), single-tab lock, and Google Drive auto-sync orchestration. |
+| `src/App.tsx` | Main 3-column workspace, dual-address sidebar switcher (**Sections** manual tree vs **Graph** `aiContext` thematic tree), dynamic categories & drag-and-drop ordering, global search (`Ctrl+K`), theme toggle (`dark` / `light` / `gray`), single-tab lock, and Google Drive auto-sync orchestration. |
 | `src/types.ts` | Core TypeScript types (`Space`, `CategoryGroup`, `StudyItem`, `ItemAiContext`, `TopicDepth`, `StudyEvent`, `StoredFile`, `AppSettings`, `DEFAULT_CATEGORIES`, `DEFAULT_SETTINGS`). |
 | `src/db.ts` | Dexie v2 (IndexedDB) schema (`spaces`, `items`, `files`, `events`), `loadSettings` / `saveSettings`, seed data, and JSON export helper. |
 | `src/lib/googleDrive.ts` | Google Drive v3 sync (`syncLibraryToDrive`) and restore (`restoreLibraryFromDrive`). Incremental uploads for binaries (`!driveFileId`), canvases (`updatedAt > canvasSyncedAt`), and `.md` mirrors for `note`, `link`, and `youtube` items (`updatedAt > noteSyncedAt`). Persists `categories`, `Space.order`, and `events` in `index.json`. |
@@ -47,7 +47,7 @@ Quick reference for continuing development on StudyHub in a fresh session.
 3. **`localStorage` Keys:**
    - `studyhub_settings_v1` (or `studyhub_demo_settings_v1`): `AppSettings` (includes `language` and `categories`).
    - `studyhub_theme`: `'dark' | 'light' | 'gray'` (also applied in `index.html` pre-hydration).
-   - `studyhub_sidebar_width`, `studyhub_note_split_pct`, `studyhub_annotations_width`, `studyhub_annotation_input_height`.
+   - `studyhub_sidebar_width`, `studyhub_sidebar_mode`, `studyhub_note_split_pct`, `studyhub_annotations_width`, `studyhub_annotation_input_height`.
    - `studyhub_calc_history_v1`, `studyhub_calc_height_v1`, `studyhub_timer_minutes`, `studyhub_timer_sound`.
    - `studyhub_indent_paragraphs`, `studyhub_drive_restored`, `studyhub_app_token`.
 

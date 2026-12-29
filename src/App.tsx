@@ -137,6 +137,16 @@ export default function App() {
   const lockChannelRef = useRef<BroadcastChannel | null>(null);
 
   const [nav, setNav] = useState<NavFilter>('all');
+  const [sidebarMode, setSidebarMode] = useState<'sections' | 'graph'>(() => {
+    try {
+      const saved = localStorage.getItem('studyhub_sidebar_mode');
+      if (saved === 'graph' || saved === 'sections') return saved;
+    } catch {
+      // ignore
+    }
+    return 'sections';
+  });
+  const [expandedDomains, setExpandedDomains] = useState<Record<string, boolean>>({});
   const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
@@ -646,10 +656,34 @@ export default function App() {
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    const isGraphDom = nav.startsWith('gdom:');
+    const isGraphSub = nav.startsWith('gsub:');
+    const targetDomain = isGraphDom ? nav.slice(5) : '';
+    const [subDomain, subTopic] = isGraphSub ? nav.slice(5).split('::') : ['', ''];
+
+    const list = items.filter((item) => {
       if (nav === 'pinned' && !item.pinned) return false;
       if (nav === 'sketch' && item.spaceId !== SKETCH_SPACE_ID) return false;
-      if (nav !== 'all' && nav !== 'pinned' && nav !== 'sketch' && item.spaceId !== nav) return false;
+      if (isGraphDom) {
+        if (targetDomain === '__unmapped__') {
+          if (item.aiContext) return false;
+        } else if (item.aiContext?.domain !== targetDomain) {
+          return false;
+        }
+      } else if (isGraphSub) {
+        if (item.aiContext?.domain !== subDomain || item.aiContext?.subtopic !== subTopic) {
+          return false;
+        }
+      } else if (
+        nav !== 'all' &&
+        nav !== 'pinned' &&
+        nav !== 'sketch' &&
+        nav !== 'calendar' &&
+        nav !== 'graph' &&
+        item.spaceId !== nav
+      ) {
+        return false;
+      }
       if (typeFilter !== 'all' && item.type !== typeFilter) return false;
       if (q) {
         const hay = [
@@ -658,6 +692,9 @@ export default function App() {
           item.transcript || '',
           item.fileName || '',
           item.tags.join(' '),
+          item.aiContext?.domain || '',
+          item.aiContext?.subtopic || '',
+          (item.aiContext?.concepts || []).join(' '),
           item.annotations.map((a) => a.text).join(' '),
         ]
           .join(' ')
@@ -666,7 +703,103 @@ export default function App() {
       }
       return true;
     });
+
+    if (isGraphDom || isGraphSub) {
+      const depthRank: Record<string, number> = {
+        beginner: 0,
+        intermediate: 1,
+        advanced: 2,
+      };
+      return [...list].sort((a, b) => {
+        const da = depthRank[a.aiContext?.depth || 'intermediate'] ?? 1;
+        const db = depthRank[b.aiContext?.depth || 'intermediate'] ?? 1;
+        if (da !== db) return da - db;
+        return a.title.localeCompare(b.title);
+      });
+    }
+    return list;
   }, [items, nav, typeFilter, searchQuery]);
+
+  // Derived Graph thematic tree for the left sidebar ("Graph" organization mode)
+  const graphSidebarTree = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        domain: string;
+        count: number;
+        depths: { beginner: number; intermediate: number; advanced: number };
+        subtopics: Map<
+          string,
+          { name: string; count: number; depths: { beginner: number; intermediate: number; advanced: number } }
+        >;
+      }
+    >();
+    let unmappedCount = 0;
+
+    for (const it of items) {
+      if (!it.aiContext) {
+        unmappedCount += 1;
+        continue;
+      }
+      const dom = it.aiContext.domain;
+      const sub = it.aiContext.subtopic;
+      const d = it.aiContext.depth || 'intermediate';
+      if (!map.has(dom)) {
+        map.set(dom, {
+          domain: dom,
+          count: 0,
+          depths: { beginner: 0, intermediate: 0, advanced: 0 },
+          subtopics: new Map(),
+        });
+      }
+      const domEntry = map.get(dom)!;
+      domEntry.count += 1;
+      domEntry.depths[d] += 1;
+
+      if (!domEntry.subtopics.has(sub)) {
+        domEntry.subtopics.set(sub, {
+          name: sub,
+          count: 0,
+          depths: { beginner: 0, intermediate: 0, advanced: 0 },
+        });
+      }
+      const subEntry = domEntry.subtopics.get(sub)!;
+      subEntry.count += 1;
+      subEntry.depths[d] += 1;
+    }
+
+    const domains = Array.from(map.values())
+      .map((d) => ({
+        ...d,
+        subtopics: Array.from(d.subtopics.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      .sort((a, b) => a.domain.localeCompare(b.domain));
+
+    return { domains, unmappedCount };
+  }, [items]);
+
+  const switchSidebarMode = (next: 'sections' | 'graph') => {
+    setSidebarMode(next);
+    try {
+      localStorage.setItem('studyhub_sidebar_mode', next);
+    } catch {
+      // ignore
+    }
+    if (next === 'sections' && (nav.startsWith('gdom:') || nav.startsWith('gsub:'))) {
+      setNav('all');
+    } else if (
+      next === 'graph' &&
+      nav !== 'all' &&
+      nav !== 'pinned' &&
+      nav !== 'sketch' &&
+      nav !== 'calendar' &&
+      nav !== 'graph' &&
+      !nav.startsWith('gdom:') &&
+      !nav.startsWith('gsub:')
+    ) {
+      setNav('all');
+    }
+  };
 
   const lang = settings.language || 'en';
   const categories: CategoryGroup[] = useMemo(
@@ -1874,6 +2007,36 @@ export default function App() {
           className="shrink-0 bg-surface-raised/60 flex flex-col min-h-0"
           style={{ width: `${sidebarWidth}px` }}
         >
+          {/* Sidebar Organization Mode Toggle (Manual Sections vs Knowledge Graph) */}
+          <div className="shrink-0 px-3 pt-2.5 pb-1.5 border-b border-surface-border/60">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-surface border border-surface-border">
+              <button
+                type="button"
+                onClick={() => switchSidebarMode('sections')}
+                className={`inline-flex items-center justify-center gap-1.5 py-1 rounded-md text-[11px] font-medium transition ${
+                  sidebarMode === 'sections'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <FolderKanban className="w-3 h-3" />
+                {tr(lang, 'sidebarSections')}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchSidebarMode('graph')}
+                className={`inline-flex items-center justify-center gap-1.5 py-1 rounded-md text-[11px] font-medium transition ${
+                  sidebarMode === 'graph'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Network className="w-3 h-3" />
+                {tr(lang, 'sidebarGraph')}
+              </button>
+            </div>
+          </div>
+
           <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-5">
           {/* Primary views */}
           <div className="space-y-0.5">
@@ -1937,7 +2100,154 @@ export default function App() {
             </button>
           </div>
 
-          {/* Dynamic Spaces Categories (Classes, Topics, Projects, or custom) */}
+          {/* Dynamic Spaces Categories OR Knowledge Graph Thematic Tree */}
+          {sidebarMode === 'graph' ? (
+            <div className="space-y-2">
+              {graphSidebarTree.domains.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-surface-border p-3 text-center space-y-2">
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    {tr(lang, 'graphSidebarEmpty')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openGraph()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+                  >
+                    <Network className="w-3 h-3" />
+                    {tr(lang, 'openGraphToMap')}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {graphSidebarTree.domains.map((dom) => {
+                    const isExpanded = expandedDomains[dom.domain] !== false;
+                    const domNavKey = `gdom:${dom.domain}`;
+                    const isDomActive = nav === domNavKey && !activeItemId;
+                    return (
+                      <div key={dom.domain} className="space-y-0.5">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedDomains((prev) => ({
+                                ...prev,
+                                [dom.domain]: !isExpanded,
+                              }))
+                            }
+                            className="p-0.5 text-slate-500 hover:text-slate-200 transition"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="w-3 h-3" />
+                            ) : (
+                              <ChevronRight className="w-3 h-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNav(domNavKey);
+                              setActiveItemId(null);
+                            }}
+                            className={`flex-1 flex items-center justify-between px-2 py-1 rounded-lg text-xs font-semibold transition min-w-0 ${
+                              isDomActive
+                                ? 'bg-indigo-500/20 text-indigo-200'
+                                : 'text-slate-200 hover:bg-surface-hover'
+                            }`}
+                          >
+                            <span className="truncate">{dom.domain}</span>
+                            <span className="flex items-center gap-1 shrink-0 ml-1.5">
+                              {dom.depths.beginner > 0 && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              )}
+                              {dom.depths.intermediate > 0 && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                              )}
+                              {dom.depths.advanced > 0 && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              )}
+                              <span className="text-[11px] font-normal text-slate-500 ml-0.5">
+                                {dom.count}
+                              </span>
+                            </span>
+                          </button>
+                        </div>
+
+                        {isExpanded && (
+                          <div className="pl-4 space-y-0.5">
+                            {dom.subtopics.map((sub) => {
+                              const subNavKey = `gsub:${dom.domain}::${sub.name}`;
+                              const isSubActive = nav === subNavKey && !activeItemId;
+                              const dotColor =
+                                sub.depths.advanced > 0
+                                  ? '#f59e0b'
+                                  : sub.depths.intermediate > 0
+                                  ? '#6366f1'
+                                  : '#10b981';
+                              return (
+                                <button
+                                  key={sub.name}
+                                  type="button"
+                                  onClick={() => {
+                                    setNav(subNavKey);
+                                    setActiveItemId(null);
+                                  }}
+                                  className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs transition ${
+                                    isSubActive
+                                      ? 'bg-indigo-500/20 text-indigo-200 font-medium'
+                                      : 'text-slate-300 hover:bg-surface-hover'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-2 h-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: dotColor }}
+                                    />
+                                    <span className="truncate">{sub.name}</span>
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 shrink-0 ml-1">
+                                    {sub.count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {graphSidebarTree.unmappedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNav('gdom:__unmapped__');
+                        setActiveItemId(null);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition mt-2 border border-dashed border-surface-border/70 ${
+                        nav === 'gdom:__unmapped__' && !activeItemId
+                          ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
+                          : 'text-slate-400 hover:bg-surface-hover hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="truncate">{tr(lang, 'graphUnmapped')}</span>
+                      <span className="text-[11px] text-slate-500">
+                        {graphSidebarTree.unmappedCount}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => openGraph()}
+                    className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium text-indigo-300 hover:text-indigo-200 hover:bg-indigo-500/15 border border-dashed border-indigo-500/30 transition mt-2"
+                  >
+                    <Network className="w-3 h-3" />
+                    {tr(lang, 'openGraphToMap')}
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
           <div className="space-y-3">
             {categories.map((catObj) => {
               const cat = catObj.id;
@@ -2252,6 +2562,7 @@ export default function App() {
               {tr(lang, 'newCategory')}
             </button>
           </div>
+          )}
 
           </div>
 
@@ -2503,6 +2814,21 @@ export default function App() {
                       ))}
                     </div>
                   )}
+                  {nav.startsWith('gsub:') && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                      <button
+                        type="button"
+                        onClick={() => setNav(`gdom:${nav.slice(5).split('::')[0]}`)}
+                        className="hover:text-indigo-300 transition"
+                      >
+                        {nav.slice(5).split('::')[0]}
+                      </button>
+                      <span className="text-slate-600">›</span>
+                      <span className="text-slate-200 font-medium">
+                        {nav.slice(5).split('::')[1]}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2.5">
                     {activeSpace && (
                       <span
@@ -2510,11 +2836,20 @@ export default function App() {
                         style={{ backgroundColor: activeSpace.color }}
                       />
                     )}
+                    {(nav.startsWith('gdom:') || nav.startsWith('gsub:')) && (
+                      <Network className="w-4 h-4 text-indigo-400" />
+                    )}
                     <h1 className="text-xl font-bold text-slate-100">
                       {nav === 'pinned'
                         ? tr(lang, 'pinnedItems')
                         : nav === 'sketch'
                         ? tr(lang, 'sketch')
+                        : nav === 'gdom:__unmapped__'
+                        ? tr(lang, 'graphUnmapped')
+                        : nav.startsWith('gdom:')
+                        ? nav.slice(5)
+                        : nav.startsWith('gsub:')
+                        ? nav.slice(5).split('::')[1]
                         : activeSpace
                         ? activeSpace.name
                         : tr(lang, 'allMaterials')}

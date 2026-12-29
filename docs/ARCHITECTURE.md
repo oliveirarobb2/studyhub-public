@@ -57,7 +57,11 @@ Quick reference for continuing development on StudyHub in a fresh session.
    - Private repo: `studyhub` (`oliveirarobb2/studyhub.git`) — keep local Windows launcher entries in `.gitignore` unstaged.
    - Public mirror: `studyhub-public` (`oliveirarobb2/studyhub-public.git`) — mirror feature commits cleanly via `git diff HEAD~1 HEAD --output=<patch>` + `git apply`.
 
-## Future Improvements / Backlog
+## Future Possibilities & Backlog (Optional)
 
+- **Knowledge Graph Tree Consolidation ("Grow Backwards") & Deeper Levels:**
+  - Because `ItemAiContext.path` is an open `string[]` and `graphPathOrder` is keyed by full path, the Drive `index.json` format already supports arbitrary depth. As the library grows, an optional **"Consolidate / Group Roots"** action can send only the list of current root theme names (~50–150 tokens, zero file re-indexing) to Gemini to propose grouping related roots under broader macro-themes by prepending the parent segment to matching items' `path`, and the soft 4-level cap in `src/lib/graphTree.ts` can be relaxed anytime.
+- **Horizontal Depth Progression Layout (Knowledge Graph):**
+  - Optional visual mode arranging `Foundations (left) → Intermediate (middle) → Advanced (right)` horizontally so prerequisites visually precede deeper topics.
 - **Multi-Device Idle-Tab Freshness Check:**
   - Optionally add a remote `index.json` freshness/conflict check on `focus` when returning to an idle tab after editing on another device, before pushing local edits over a newer remote snapshot.

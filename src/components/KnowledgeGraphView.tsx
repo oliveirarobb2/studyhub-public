@@ -849,6 +849,19 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
       const langLabel =
         language === 'pt' ? 'Portuguese' : language === 'es' ? 'Spanish' : 'English';
 
+      const formatCoverage = (list: StudyItem[]) => {
+        let beg = 0;
+        let mid = 0;
+        let adv = 0;
+        for (const it of list) {
+          const d = it.aiContext?.depth;
+          if (d === 'beginner') beg += 1;
+          else if (d === 'advanced') adv += 1;
+          else if (d === 'intermediate') mid += 1;
+        }
+        return `Depth coverage: ${beg} beginner/foundations, ${mid} intermediate, ${adv} advanced`;
+      };
+
       let contextSummary = '';
       if (node.kind === 'domain' || node.kind === 'subtopic') {
         const matching = items.filter(
@@ -865,6 +878,7 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
         contextSummary = [
           `Target topic: ${node.label}`,
           node.domainName && node.kind === 'subtopic' ? `Parent domain: ${node.domainName}` : '',
+          formatCoverage(matching),
           `Existing subtopics: ${existingSubs.join(', ') || 'None'}`,
           coveredConcepts.length > 0
             ? `Already covered concepts: ${coveredConcepts.join(', ')}`
@@ -884,6 +898,7 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
         ).slice(0, 30);
         contextSummary = [
           `Target section: ${node.label}`,
+          formatCoverage(spItems),
           `Existing subsections: ${childSpaces.map((s) => s.name).join(', ') || 'None'}`,
           coveredConcepts.length > 0
             ? `Already covered concepts: ${coveredConcepts.join(', ')}`
@@ -899,12 +914,14 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
           .join('\n');
       }
 
-      const prompt = `Based on the student's current study coverage below, suggest 4 high-value next subtopics to deepen their mastery (progressing logically from gaps in fundamentals to intermediate/advanced concepts).
+      const prompt = `Based on the student's current study coverage below, suggest 4 high-value next subtopics:
+- If the student has intermediate/advanced items but few or zero beginner/foundations items, include 1-2 essential prerequisite/foundational topics ("depth": "beginner") to strengthen their base, alongside next-level intermediate/advanced deepening topics.
+- Otherwise, suggest a logical progression that fills knowledge gaps and deepens mastery.
 
 Reply ONLY with valid JSON:
-{"suggestions": [{"title": "Short subtopic name (2-5 words)", "depth": "beginner"|"intermediate"|"advanced", "reason": "One concise sentence explaining why this deepens the topic"}]}
+{"suggestions": [{"title": "Short subtopic name (2-5 words)", "depth": "beginner"|"intermediate"|"advanced", "reason": "One concise sentence explaining whether this strengthens foundations or deepens mastery"}]}
 
-Respond in ${langLabel}. Do NOT repeat existing subtopics or items.`;
+Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mastered, or items.`;
 
       const res = await askGemini({
         prompt,

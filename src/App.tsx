@@ -360,7 +360,7 @@ export default function App() {
         current.googleClientId,
         current.driveFolderName || 'StudyHub',
         undefined,
-        { allowCleanup }
+        { allowCleanup, silent: !interactive }
       );
       syncRetryCountRef.current = 0;
       localStorage.setItem('studyhub_drive_restored', 'true');

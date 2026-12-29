@@ -21,6 +21,7 @@ declare global {
 }
 
 let cachedToken: string | null = null;
+let cachedTokenExpiry = 0;
 let serverDriveConnected = false;
 
 export interface ServerDriveStatus {
@@ -58,6 +59,7 @@ async function tryGetServerAccessToken(): Promise<string | null> {
     const data = await res.json();
     if (data?.access_token) {
       cachedToken = data.access_token;
+      cachedTokenExpiry = Date.now() + 50 * 60 * 1000;
       serverDriveConnected = true;
       return data.access_token as string;
     }
@@ -101,12 +103,28 @@ function loadGisScript(): Promise<void> {
   });
 }
 
-export async function requestDriveAccessToken(clientId: string): Promise<string> {
+export async function requestDriveAccessToken(
+  clientId: string,
+  options?: { silent?: boolean }
+): Promise<string> {
   // 1. Prefer permanent server-side refresh token (zero popups ever!)
   const serverToken = await tryGetServerAccessToken();
   if (serverToken) return serverToken;
 
-  // 2. Fallback to browser-only Google Identity Services popup
+  // 2. Reuse a still-valid cached token without opening any popup
+  if (cachedToken && Date.now() < cachedTokenExpiry) {
+    return cachedToken;
+  }
+
+  // 3. Never open an interactive OAuth popup during background auto-sync
+  //    (e.g. if Render is temporarily redeploying or cold-starting)
+  if (options?.silent || serverDriveConnected) {
+    throw new Error(
+      'Google Drive server token temporarily unavailable. Will retry automatically.'
+    );
+  }
+
+  // 4. Fallback to browser-only Google Identity Services popup (interactive only)
   if (!clientId.trim()) {
     throw new Error('Add your Google OAuth Client ID in Settings → Google Drive first.');
   }
@@ -121,6 +139,7 @@ export async function requestDriveAccessToken(clientId: string): Promise<string>
           return;
         }
         cachedToken = resp.access_token;
+        cachedTokenExpiry = Date.now() + 50 * 60 * 1000;
         resolve(resp.access_token);
       },
     });
@@ -138,6 +157,7 @@ async function driveFetch(token: string, url: string, options: RequestInit = {})
   });
   if (res.status === 401) {
     cachedToken = null;
+    cachedTokenExpiry = 0;
   }
   if (!res.ok) {
     const text = await res.text();
@@ -407,7 +427,7 @@ export async function syncLibraryToDrive(
   clientId: string,
   folderName: string,
   onProgress?: (msg: string) => void,
-  options?: { allowCleanup?: boolean }
+  options?: { allowCleanup?: boolean; silent?: boolean }
 ): Promise<{
   folderId: string;
   fileId: string;
@@ -417,7 +437,7 @@ export async function syncLibraryToDrive(
   removedCount: number;
 }> {
   const allowCleanup = options?.allowCleanup !== false;
-  const token = await requestDriveAccessToken(clientId);
+  const token = await requestDriveAccessToken(clientId, { silent: options?.silent });
   onProgress?.('Preparing StudyHub folders in Google Drive…');
   const folderId = await ensureFolder(token, folderName);
   const [filesFolderId, notesFolderId] = await Promise.all([

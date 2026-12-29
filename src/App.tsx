@@ -73,6 +73,13 @@ import { StudyTimer } from './components/StudyTimer';
 import { LoginGate } from './components/LoginGate';
 import { IS_DEMO_MODE } from './lib/demo';
 import {
+  buildTopicTree,
+  decodeTopicPath,
+  encodeTopicPath,
+  itemMatchesTopicPath,
+  type TopicTreeNode,
+} from './lib/graphTree';
+import {
   checkServerDriveStatus,
   hasActiveDriveToken,
   isServerDriveConnected,
@@ -148,16 +155,10 @@ export default function App() {
     return 'sections';
   });
   const [expandedDomains, setExpandedDomains] = useState<Record<string, boolean>>({});
-  const graphDragRef = useRef<
-    { kind: 'domain'; domain: string } | { kind: 'subtopic'; domain: string; subtopic: string } | null
-  >(null);
-  const [graphDrag, setGraphDrag] = useState<
-    { kind: 'domain'; domain: string } | { kind: 'subtopic'; domain: string; subtopic: string } | null
-  >(null);
+  const graphDragRef = useRef<{ parentKey: string; name: string; key: string } | null>(null);
+  const [graphDrag, setGraphDrag] = useState<{ parentKey: string; name: string; key: string } | null>(null);
   const [graphDrop, setGraphDrop] = useState<{
-    kind: 'domain' | 'subtopic';
-    domain: string;
-    subtopic?: string;
+    key: string;
     position: 'before' | 'after';
   } | null>(null);
   const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');
@@ -669,22 +670,18 @@ export default function App() {
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const isGraphDom = nav.startsWith('gdom:');
-    const isGraphSub = nav.startsWith('gsub:');
-    const targetDomain = isGraphDom ? nav.slice(5) : '';
-    const [subDomain, subTopic] = isGraphSub ? nav.slice(5).split('::') : ['', ''];
+    const isGraphPath = nav.startsWith('gpath:');
+    const targetGraphKey = isGraphPath ? nav.slice(6) : '';
+    const targetGraphSegments =
+      isGraphPath && targetGraphKey !== '__unmapped__' ? decodeTopicPath(targetGraphKey) : [];
 
     const list = items.filter((item) => {
       if (nav === 'pinned' && !item.pinned) return false;
       if (nav === 'sketch' && item.spaceId !== SKETCH_SPACE_ID) return false;
-      if (isGraphDom) {
-        if (targetDomain === '__unmapped__') {
+      if (isGraphPath) {
+        if (targetGraphKey === '__unmapped__') {
           if (item.aiContext) return false;
-        } else if (item.aiContext?.domain !== targetDomain) {
-          return false;
-        }
-      } else if (isGraphSub) {
-        if (item.aiContext?.domain !== subDomain || item.aiContext?.subtopic !== subTopic) {
+        } else if (!itemMatchesTopicPath(item, targetGraphSegments)) {
           return false;
         }
       } else if (
@@ -707,6 +704,7 @@ export default function App() {
           item.tags.join(' '),
           item.aiContext?.domain || '',
           item.aiContext?.subtopic || '',
+          (item.aiContext?.path || []).join(' '),
           (item.aiContext?.concepts || []).join(' '),
           item.annotations.map((a) => a.text).join(' '),
         ]
@@ -717,7 +715,7 @@ export default function App() {
       return true;
     });
 
-    if (isGraphDom || isGraphSub) {
+    if (isGraphPath) {
       const depthRank: Record<string, number> = {
         beginner: 0,
         intermediate: 1,
@@ -733,123 +731,39 @@ export default function App() {
     return list;
   }, [items, nav, typeFilter, searchQuery]);
 
-  // Derived Graph thematic tree for the left sidebar ("Graph" organization mode)
-  const graphSidebarTree = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        domain: string;
-        count: number;
-        depths: { beginner: number; intermediate: number; advanced: number };
-        subtopics: Map<
-          string,
-          { name: string; count: number; depths: { beginner: number; intermediate: number; advanced: number } }
-        >;
-      }
-    >();
-    let unmappedCount = 0;
+  // Derived recursive multi-level Graph thematic tree for the left sidebar ("Graph" organization mode)
+  const graphSidebarTree = useMemo(
+    () =>
+      buildTopicTree(items, {
+        graphPathOrder: settings.graphPathOrder,
+        graphDomainOrder: settings.graphDomainOrder,
+        graphSubtopicOrder: settings.graphSubtopicOrder,
+      }),
+    [items, settings.graphPathOrder, settings.graphDomainOrder, settings.graphSubtopicOrder]
+  );
 
-    for (const it of items) {
-      if (!it.aiContext) {
-        unmappedCount += 1;
-        continue;
-      }
-      const dom = it.aiContext.domain;
-      const sub = it.aiContext.subtopic;
-      const d = it.aiContext.depth || 'intermediate';
-      if (!map.has(dom)) {
-        map.set(dom, {
-          domain: dom,
-          count: 0,
-          depths: { beginner: 0, intermediate: 0, advanced: 0 },
-          subtopics: new Map(),
-        });
-      }
-      const domEntry = map.get(dom)!;
-      domEntry.count += 1;
-      domEntry.depths[d] += 1;
-
-      if (!domEntry.subtopics.has(sub)) {
-        domEntry.subtopics.set(sub, {
-          name: sub,
-          count: 0,
-          depths: { beginner: 0, intermediate: 0, advanced: 0 },
-        });
-      }
-      const subEntry = domEntry.subtopics.get(sub)!;
-      subEntry.count += 1;
-      subEntry.depths[d] += 1;
-    }
-
-    const applyCustomThenAlpha = (names: string[], custom?: string[]): string[] => {
-      const nameSet = new Set(names);
-      const ordered = (custom || []).filter((n) => nameSet.has(n));
-      const orderedSet = new Set(ordered);
-      const remaining = names
-        .filter((n) => !orderedSet.has(n))
-        .sort((a, b) => a.localeCompare(b));
-      return [...ordered, ...remaining];
-    };
-
-    const domainOrder = applyCustomThenAlpha(
-      Array.from(map.keys()),
-      settings.graphDomainOrder
-    );
-
-    const domains = domainOrder.map((domName) => {
-      const d = map.get(domName)!;
-      const subOrder = applyCustomThenAlpha(
-        Array.from(d.subtopics.keys()),
-        settings.graphSubtopicOrder?.[domName]
-      );
-      return {
-        ...d,
-        subtopics: subOrder.map((sName) => d.subtopics.get(sName)!),
-      };
-    });
-
-    return { domains, unmappedCount };
-  }, [items, settings.graphDomainOrder, settings.graphSubtopicOrder]);
-
-  const reorderGraphDomain = (
-    srcDomain: string,
-    tgtDomain: string,
+  const reorderGraphBranch = (
+    parentKey: string,
+    srcName: string,
+    tgtName: string,
     position: 'before' | 'after'
   ) => {
-    if (srcDomain === tgtDomain) return;
-    const currentOrder = graphSidebarTree.domains.map((d) => d.domain);
-    const filtered = currentOrder.filter((d) => d !== srcDomain);
-    const tgtIdx = filtered.indexOf(tgtDomain);
+    if (srcName === tgtName) return;
+    const siblings =
+      parentKey === ''
+        ? graphSidebarTree.roots
+        : graphSidebarTree.byKey.get(parentKey)?.children || [];
+    const currentOrder = siblings.map((s) => s.name);
+    const filtered = currentOrder.filter((n) => n !== srcName);
+    const tgtIdx = filtered.indexOf(tgtName);
     if (tgtIdx < 0) return;
     const insertIdx = position === 'before' ? tgtIdx : tgtIdx + 1;
-    filtered.splice(insertIdx, 0, srcDomain);
+    filtered.splice(insertIdx, 0, srcName);
     updateSettings({
       ...settingsRef.current,
-      graphDomainOrder: filtered,
-    });
-    scheduleAutoSync(800);
-  };
-
-  const reorderGraphSubtopic = (
-    domain: string,
-    srcSub: string,
-    tgtSub: string,
-    position: 'before' | 'after'
-  ) => {
-    if (srcSub === tgtSub) return;
-    const domEntry = graphSidebarTree.domains.find((d) => d.domain === domain);
-    if (!domEntry) return;
-    const currentOrder = domEntry.subtopics.map((s) => s.name);
-    const filtered = currentOrder.filter((s) => s !== srcSub);
-    const tgtIdx = filtered.indexOf(tgtSub);
-    if (tgtIdx < 0) return;
-    const insertIdx = position === 'before' ? tgtIdx : tgtIdx + 1;
-    filtered.splice(insertIdx, 0, srcSub);
-    updateSettings({
-      ...settingsRef.current,
-      graphSubtopicOrder: {
-        ...(settingsRef.current.graphSubtopicOrder || {}),
-        [domain]: filtered,
+      graphPathOrder: {
+        ...(settingsRef.current.graphPathOrder || {}),
+        [parentKey]: filtered,
       },
     });
     scheduleAutoSync(800);
@@ -862,7 +776,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    if (next === 'sections' && (nav.startsWith('gdom:') || nav.startsWith('gsub:'))) {
+    if (next === 'sections' && nav.startsWith('gpath:')) {
       setNav('all');
     } else if (
       next === 'graph' &&
@@ -871,8 +785,7 @@ export default function App() {
       nav !== 'sketch' &&
       nav !== 'calendar' &&
       nav !== 'graph' &&
-      !nav.startsWith('gdom:') &&
-      !nav.startsWith('gsub:')
+      !nav.startsWith('gpath:')
     ) {
       setNav('all');
     }
@@ -1688,12 +1601,19 @@ export default function App() {
     reason: string;
     domain: string;
     subtopic: string;
+    path?: string[];
     depth: TopicDepth;
   }): Promise<StudyItem> => {
     const now = Date.now();
     const content = data.reason
       ? `# ${data.title}\n\n> ${data.reason}\n\n`
       : `# ${data.title}\n\n`;
+    const resolvedPath =
+      data.path && data.path.length > 0
+        ? data.path.slice(0, 4)
+        : data.subtopic && data.subtopic !== data.domain
+        ? [data.domain, data.subtopic]
+        : [data.domain];
     const item: StudyItem = {
       id: uid('item'),
       spaceId: SKETCH_SPACE_ID,
@@ -1706,8 +1626,9 @@ export default function App() {
       createdAt: now,
       updatedAt: now,
       aiContext: {
-        domain: data.domain,
-        subtopic: data.subtopic,
+        domain: resolvedPath[0],
+        subtopic: resolvedPath[resolvedPath.length - 1],
+        path: resolvedPath,
         depth: data.depth,
         concepts: [],
         analyzedAt: now,
@@ -2214,10 +2135,10 @@ export default function App() {
             </button>
           </div>
 
-          {/* Dynamic Spaces Categories OR Knowledge Graph Thematic Tree */}
+          {/* Dynamic Spaces Categories OR Knowledge Graph Recursive Thematic Tree */}
           {sidebarMode === 'graph' ? (
-            <div className="space-y-2">
-              {graphSidebarTree.domains.length === 0 ? (
+            <div className="space-y-1.5">
+              {graphSidebarTree.roots.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-surface-border p-3 text-center space-y-2">
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     {tr(lang, 'graphSidebarEmpty')}
@@ -2233,268 +2154,186 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  {graphSidebarTree.domains.map((dom, domIdx) => {
-                    const isExpanded = Boolean(expandedDomains[dom.domain]);
-                    const domNavKey = `gdom:${dom.domain}`;
-                    const isDomActive = nav === domNavKey && !activeItemId;
-                    const isDomDropBefore =
-                      graphDrop?.kind === 'domain' &&
-                      graphDrop.domain === dom.domain &&
-                      graphDrop.position === 'before';
-                    const isDomDropAfter =
-                      graphDrop?.kind === 'domain' &&
-                      graphDrop.domain === dom.domain &&
-                      graphDrop.position === 'after';
+                  {(() => {
+                    const renderGraphNode = (
+                      tNode: TopicTreeNode,
+                      siblings: TopicTreeNode[],
+                      idx: number
+                    ): React.ReactNode => {
+                      const hasChildren = tNode.children.length > 0;
+                      const isExpanded = Boolean(expandedDomains[tNode.key]);
+                      const navKey = `gpath:${tNode.key}`;
+                      const isActive = nav === navKey && !activeItemId;
+                      const isDropBefore =
+                        graphDrop?.key === tNode.key && graphDrop.position === 'before';
+                      const isDropAfter =
+                        graphDrop?.key === tNode.key && graphDrop.position === 'after';
+                      const isDragging = graphDrag?.key === tNode.key;
+                      const dotColor =
+                        tNode.counts.advanced > 0
+                          ? '#f59e0b'
+                          : tNode.counts.intermediate > 0
+                          ? '#6366f1'
+                          : '#10b981';
 
-                    return (
-                      <div
-                        key={dom.domain}
-                        onDragOver={(e) => {
-                          const drag = graphDragRef.current;
-                          if (!drag || drag.kind !== 'domain' || drag.domain === dom.domain) return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const srcIdx = graphSidebarTree.domains.findIndex(
-                            (d) => d.domain === drag.domain
-                          );
-                          const pos: 'before' | 'after' = srcIdx < domIdx ? 'after' : 'before';
-                          setGraphDrop({ kind: 'domain', domain: dom.domain, position: pos });
-                        }}
-                        onDrop={(e) => {
-                          const drag = graphDragRef.current;
-                          if (!drag || drag.kind !== 'domain' || drag.domain === dom.domain) return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const srcIdx = graphSidebarTree.domains.findIndex(
-                            (d) => d.domain === drag.domain
-                          );
-                          const pos: 'before' | 'after' = srcIdx < domIdx ? 'after' : 'before';
-                          reorderGraphDomain(drag.domain, dom.domain, pos);
-                          graphDragRef.current = null;
-                          setGraphDrag(null);
-                          setGraphDrop(null);
-                        }}
-                        className={`space-y-0.5 rounded-md transition ${
-                          isDomDropBefore ? 'border-t-2 border-indigo-400 pt-0.5' : ''
-                        } ${isDomDropAfter ? 'border-b-2 border-indigo-400 pb-0.5' : ''} ${
-                          graphDrag?.kind === 'domain' && graphDrag.domain === dom.domain
-                            ? 'opacity-45'
-                            : ''
-                        }`}
-                      >
+                      return (
                         <div
-                          draggable
-                          onDragStart={(e) => {
+                          key={tNode.key}
+                          onDragOver={(e) => {
+                            const drag = graphDragRef.current;
+                            // Strictly siblings under the EXACT same parentKey — never re-parent
+                            if (
+                              !drag ||
+                              drag.parentKey !== tNode.parentKey ||
+                              drag.key === tNode.key
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
                             e.stopPropagation();
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', `gdom:${dom.domain}`);
-                            const drag = { kind: 'domain' as const, domain: dom.domain };
-                            graphDragRef.current = drag;
-                            setGraphDrag(drag);
+                            const srcIdx = siblings.findIndex((s) => s.key === drag.key);
+                            const pos: 'before' | 'after' = srcIdx < idx ? 'after' : 'before';
+                            setGraphDrop({ key: tNode.key, position: pos });
                           }}
-                          onDragEnd={() => {
+                          onDrop={(e) => {
+                            const drag = graphDragRef.current;
+                            if (
+                              !drag ||
+                              drag.parentKey !== tNode.parentKey ||
+                              drag.key === tNode.key
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const srcIdx = siblings.findIndex((s) => s.key === drag.key);
+                            const pos: 'before' | 'after' = srcIdx < idx ? 'after' : 'before';
+                            reorderGraphBranch(tNode.parentKey, drag.name, tNode.name, pos);
                             graphDragRef.current = null;
                             setGraphDrag(null);
                             setGraphDrop(null);
                           }}
-                          className="flex items-center gap-1 cursor-grab active:cursor-grabbing"
+                          className={`space-y-0.5 rounded-md transition ${
+                            isDropBefore ? 'border-t-2 border-indigo-400 pt-0.5' : ''
+                          } ${isDropAfter ? 'border-b-2 border-indigo-400 pb-0.5' : ''} ${
+                            isDragging ? 'opacity-45' : ''
+                          }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedDomains((prev) => ({
-                                ...prev,
-                                [dom.domain]: !isExpanded,
-                              }))
-                            }
-                            className="p-0.5 text-slate-500 hover:text-slate-200 transition"
-                          >
-                            {isExpanded ? (
-                              <ChevronDown className="w-3 h-3" />
-                            ) : (
-                              <ChevronRight className="w-3 h-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNav(domNavKey);
-                              setActiveItemId(null);
+                          <div
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', navKey);
+                              const drag = {
+                                parentKey: tNode.parentKey,
+                                name: tNode.name,
+                                key: tNode.key,
+                              };
+                              graphDragRef.current = drag;
+                              setGraphDrag(drag);
                             }}
-                            className={`flex-1 flex items-center justify-between px-2 py-1 rounded-lg text-xs font-semibold transition min-w-0 ${
-                              isDomActive
-                                ? 'bg-indigo-500/20 text-indigo-200'
-                                : 'text-slate-200 hover:bg-surface-hover'
-                            }`}
+                            onDragEnd={() => {
+                              graphDragRef.current = null;
+                              setGraphDrag(null);
+                              setGraphDrop(null);
+                            }}
+                            className="flex items-center gap-1 cursor-grab active:cursor-grabbing"
                           >
-                            <span className="truncate">{dom.domain}</span>
-                            <span className="flex items-center gap-1 shrink-0 ml-1.5">
-                              {dom.depths.beginner > 0 && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              )}
-                              {dom.depths.intermediate > 0 && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-                              )}
-                              {dom.depths.advanced > 0 && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                              )}
-                              <span className="text-[11px] font-normal text-slate-500 ml-0.5">
-                                {dom.count}
+                            {hasChildren ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedDomains((prev) => ({
+                                    ...prev,
+                                    [tNode.key]: !isExpanded,
+                                  }))
+                                }
+                                className="p-0.5 text-slate-500 hover:text-slate-200 transition shrink-0"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3 h-3" />
+                                ) : (
+                                  <ChevronRight className="w-3 h-3" />
+                                )}
+                              </button>
+                            ) : (
+                              <span className="w-4 shrink-0" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNav(navKey);
+                                setActiveItemId(null);
+                              }}
+                              className={`flex-1 flex items-center justify-between px-2 py-1 rounded-lg text-xs transition min-w-0 ${
+                                tNode.level === 0 ? 'font-semibold' : 'font-normal'
+                              } ${
+                                isActive
+                                  ? 'bg-indigo-500/20 text-indigo-200 font-medium'
+                                  : tNode.level === 0
+                                  ? 'text-slate-200 hover:bg-surface-hover'
+                                  : 'text-slate-300 hover:bg-surface-hover'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                {tNode.level > 0 && (
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: dotColor }}
+                                  />
+                                )}
+                                <span className="truncate">{tNode.name}</span>
                               </span>
-                            </span>
-                          </button>
-                        </div>
-
-                        {isExpanded && (
-                          <div className="pl-4 space-y-0.5">
-                            {dom.subtopics.map((sub, subIdx) => {
-                              const subNavKey = `gsub:${dom.domain}::${sub.name}`;
-                              const isSubActive = nav === subNavKey && !activeItemId;
-                              const dotColor =
-                                sub.depths.advanced > 0
-                                  ? '#f59e0b'
-                                  : sub.depths.intermediate > 0
-                                  ? '#6366f1'
-                                  : '#10b981';
-                              const isSubDropBefore =
-                                graphDrop?.kind === 'subtopic' &&
-                                graphDrop.domain === dom.domain &&
-                                graphDrop.subtopic === sub.name &&
-                                graphDrop.position === 'before';
-                              const isSubDropAfter =
-                                graphDrop?.kind === 'subtopic' &&
-                                graphDrop.domain === dom.domain &&
-                                graphDrop.subtopic === sub.name &&
-                                graphDrop.position === 'after';
-                              const isDraggingThisSub =
-                                graphDrag?.kind === 'subtopic' &&
-                                graphDrag.domain === dom.domain &&
-                                graphDrag.subtopic === sub.name;
-
-                              return (
-                                <button
-                                  key={sub.name}
-                                  type="button"
-                                  draggable
-                                  onDragStart={(e) => {
-                                    e.stopPropagation();
-                                    e.dataTransfer.effectAllowed = 'move';
-                                    e.dataTransfer.setData(
-                                      'text/plain',
-                                      `gsub:${dom.domain}::${sub.name}`
-                                    );
-                                    const drag = {
-                                      kind: 'subtopic' as const,
-                                      domain: dom.domain,
-                                      subtopic: sub.name,
-                                    };
-                                    graphDragRef.current = drag;
-                                    setGraphDrag(drag);
-                                  }}
-                                  onDragEnd={() => {
-                                    graphDragRef.current = null;
-                                    setGraphDrag(null);
-                                    setGraphDrop(null);
-                                  }}
-                                  onDragOver={(e) => {
-                                    const drag = graphDragRef.current;
-                                    // Strictly sibling subtopics within the SAME domain — never re-parent
-                                    if (
-                                      !drag ||
-                                      drag.kind !== 'subtopic' ||
-                                      drag.domain !== dom.domain ||
-                                      drag.subtopic === sub.name
-                                    ) {
-                                      return;
-                                    }
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    const srcIdx = dom.subtopics.findIndex(
-                                      (s) => s.name === drag.subtopic
-                                    );
-                                    const pos: 'before' | 'after' =
-                                      srcIdx < subIdx ? 'after' : 'before';
-                                    setGraphDrop({
-                                      kind: 'subtopic',
-                                      domain: dom.domain,
-                                      subtopic: sub.name,
-                                      position: pos,
-                                    });
-                                  }}
-                                  onDrop={(e) => {
-                                    const drag = graphDragRef.current;
-                                    if (
-                                      !drag ||
-                                      drag.kind !== 'subtopic' ||
-                                      drag.domain !== dom.domain ||
-                                      drag.subtopic === sub.name
-                                    ) {
-                                      return;
-                                    }
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    const srcIdx = dom.subtopics.findIndex(
-                                      (s) => s.name === drag.subtopic
-                                    );
-                                    const pos: 'before' | 'after' =
-                                      srcIdx < subIdx ? 'after' : 'before';
-                                    reorderGraphSubtopic(
-                                      dom.domain,
-                                      drag.subtopic,
-                                      sub.name,
-                                      pos
-                                    );
-                                    graphDragRef.current = null;
-                                    setGraphDrag(null);
-                                    setGraphDrop(null);
-                                  }}
-                                  onClick={() => {
-                                    setNav(subNavKey);
-                                    setActiveItemId(null);
-                                  }}
-                                  className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs transition cursor-grab active:cursor-grabbing ${
-                                    isSubActive
-                                      ? 'bg-indigo-500/20 text-indigo-200 font-medium'
-                                      : 'text-slate-300 hover:bg-surface-hover'
-                                  } ${isSubDropBefore ? 'border-t-2 border-indigo-400' : ''} ${
-                                    isSubDropAfter ? 'border-b-2 border-indigo-400' : ''
-                                  } ${isDraggingThisSub ? 'opacity-45' : ''}`}
-                                >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className="w-2 h-2 rounded-full shrink-0"
-                                      style={{ backgroundColor: dotColor }}
-                                    />
-                                    <span className="truncate">{sub.name}</span>
-                                  </span>
-                                  <span className="text-[11px] text-slate-500 shrink-0 ml-1">
-                                    {sub.count}
-                                  </span>
-                                </button>
-                              );
-                            })}
+                              <span className="flex items-center gap-1 shrink-0 ml-1.5">
+                                {tNode.level === 0 && tNode.counts.beginner > 0 && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                )}
+                                {tNode.level === 0 && tNode.counts.intermediate > 0 && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                                )}
+                                {tNode.level === 0 && tNode.counts.advanced > 0 && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                                )}
+                                <span className="text-[11px] font-normal text-slate-500 ml-0.5">
+                                  {tNode.counts.total}
+                                </span>
+                              </span>
+                            </button>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
 
-                  {graphSidebarTree.unmappedCount > 0 && (
+                          {hasChildren && isExpanded && (
+                            <div className="pl-3.5 space-y-0.5">
+                              {tNode.children.map((child, childIdx) =>
+                                renderGraphNode(child, tNode.children, childIdx)
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    };
+
+                    return graphSidebarTree.roots.map((root, idx) =>
+                      renderGraphNode(root, graphSidebarTree.roots, idx)
+                    );
+                  })()}
+
+                  {graphSidebarTree.unmappedItems.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
-                        setNav('gdom:__unmapped__');
+                        setNav('gpath:__unmapped__');
                         setActiveItemId(null);
                       }}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition mt-2 border border-dashed border-surface-border/70 ${
-                        nav === 'gdom:__unmapped__' && !activeItemId
+                        nav === 'gpath:__unmapped__' && !activeItemId
                           ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
                           : 'text-slate-400 hover:bg-surface-hover hover:text-slate-200'
                       }`}
                     >
                       <span className="truncate">{tr(lang, 'graphUnmapped')}</span>
                       <span className="text-[11px] text-slate-500">
-                        {graphSidebarTree.unmappedCount}
+                        {graphSidebarTree.unmappedItems.length}
                       </span>
                     </button>
                   )}
@@ -3078,21 +2917,34 @@ export default function App() {
                       ))}
                     </div>
                   )}
-                  {nav.startsWith('gsub:') && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
-                      <button
-                        type="button"
-                        onClick={() => setNav(`gdom:${nav.slice(5).split('::')[0]}`)}
-                        className="hover:text-indigo-300 transition"
-                      >
-                        {nav.slice(5).split('::')[0]}
-                      </button>
-                      <span className="text-slate-600">›</span>
-                      <span className="text-slate-200 font-medium">
-                        {nav.slice(5).split('::')[1]}
-                      </span>
-                    </div>
-                  )}
+                  {nav.startsWith('gpath:') &&
+                    nav !== 'gpath:__unmapped__' &&
+                    (() => {
+                      const segs = decodeTopicPath(nav.slice(6));
+                      if (segs.length <= 1) return null;
+                      return (
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1 flex-wrap">
+                          {segs.map((seg, idx) => (
+                            <React.Fragment key={`${seg}_${idx}`}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNav(`gpath:${encodeTopicPath(segs.slice(0, idx + 1))}`)
+                                }
+                                className={
+                                  idx === segs.length - 1
+                                    ? 'text-slate-200 font-medium'
+                                    : 'hover:text-indigo-300 transition'
+                                }
+                              >
+                                {seg}
+                              </button>
+                              {idx < segs.length - 1 && <span className="text-slate-600">›</span>}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   <div className="flex items-center gap-2.5">
                     {activeSpace && (
                       <span
@@ -3100,7 +2952,7 @@ export default function App() {
                         style={{ backgroundColor: activeSpace.color }}
                       />
                     )}
-                    {(nav.startsWith('gdom:') || nav.startsWith('gsub:')) && (
+                    {nav.startsWith('gpath:') && (
                       <Network className="w-4 h-4 text-indigo-400" />
                     )}
                     <h1 className="text-xl font-bold text-slate-100">
@@ -3108,12 +2960,10 @@ export default function App() {
                         ? tr(lang, 'pinnedItems')
                         : nav === 'sketch'
                         ? tr(lang, 'sketch')
-                        : nav === 'gdom:__unmapped__'
+                        : nav === 'gpath:__unmapped__'
                         ? tr(lang, 'graphUnmapped')
-                        : nav.startsWith('gdom:')
-                        ? nav.slice(5)
-                        : nav.startsWith('gsub:')
-                        ? nav.slice(5).split('::')[1]
+                        : nav.startsWith('gpath:')
+                        ? decodeTopicPath(nav.slice(6)).slice(-1)[0] || tr(lang, 'allMaterials')
                         : activeSpace
                         ? activeSpace.name
                         : tr(lang, 'allMaterials')}
@@ -3230,38 +3080,36 @@ export default function App() {
                 </div>
               )}
 
-              {/* Subtopics inside active Graph Domain */}
-              {nav.startsWith('gdom:') &&
-                nav !== 'gdom:__unmapped__' &&
+              {/* Child Subtopics inside active Graph Branch (any depth) */}
+              {nav.startsWith('gpath:') &&
+                nav !== 'gpath:__unmapped__' &&
                 (() => {
-                  const activeDomainName = nav.slice(5);
-                  const domEntry = graphSidebarTree.domains.find(
-                    (d) => d.domain === activeDomainName
-                  );
-                  if (!domEntry || domEntry.subtopics.length === 0) return null;
+                  const activeKey = nav.slice(6);
+                  const branchNode = graphSidebarTree.byKey.get(activeKey);
+                  if (!branchNode || branchNode.children.length === 0) return null;
                   return (
                     <div className="space-y-2">
                       <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                         {tr(lang, 'subsections')}
                       </h2>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {domEntry.subtopics.map((sub) => {
+                        {branchNode.children.map((child) => {
                           const dotColor =
-                            sub.depths.advanced > 0
+                            child.counts.advanced > 0
                               ? '#f59e0b'
-                              : sub.depths.intermediate > 0
+                              : child.counts.intermediate > 0
                               ? '#6366f1'
                               : '#10b981';
                           return (
                             <button
-                              key={sub.name}
+                              key={child.key}
                               type="button"
                               onClick={() => {
                                 setExpandedDomains((prev) => ({
                                   ...prev,
-                                  [domEntry.domain]: true,
+                                  [branchNode.key]: true,
                                 }));
-                                setNav(`gsub:${domEntry.domain}::${sub.name}`);
+                                setNav(`gpath:${child.key}`);
                               }}
                               className="group flex items-center justify-between rounded-xl border border-surface-border bg-surface-raised hover:border-indigo-500/50 hover:bg-surface-hover/70 px-3.5 py-2.5 text-left transition"
                             >
@@ -3271,21 +3119,21 @@ export default function App() {
                                   style={{ backgroundColor: dotColor }}
                                 />
                                 <p className="text-xs font-semibold text-slate-100 group-hover:text-indigo-200 truncate transition">
-                                  {sub.name}
+                                  {child.name}
                                 </p>
                               </div>
                               <div className="flex items-center gap-1.5 ml-2 shrink-0">
-                                {sub.depths.beginner > 0 && (
+                                {child.counts.beginner > 0 && (
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                                 )}
-                                {sub.depths.intermediate > 0 && (
+                                {child.counts.intermediate > 0 && (
                                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
                                 )}
-                                {sub.depths.advanced > 0 && (
+                                {child.counts.advanced > 0 && (
                                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                                 )}
                                 <span className="text-[11px] text-slate-500 ml-0.5">
-                                  {sub.count}
+                                  {child.counts.total}
                                 </span>
                               </div>
                             </button>

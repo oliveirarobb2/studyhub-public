@@ -36,10 +36,12 @@ export type ItemType = 'note' | 'canvas' | 'pdf' | 'audio' | 'youtube' | 'link' 
 export type TopicDepth = 'beginner' | 'intermediate' | 'advanced';
 
 export interface ItemAiContext {
-  /** High-level thematic domain (e.g. "Industrial Networks", "Calculus") */
+  /** High-level thematic domain (always equals path[0] for backward compatibility) */
   domain: string;
-  /** Specific subtopic within the domain (e.g. "SCADA & Telemetry") */
+  /** Leaf subtopic (always equals path[path.length - 1] for backward compatibility) */
   subtopic: string;
+  /** Flexible multi-level topic path (2 to 4 levels, e.g. ["Industrial Automation", "Networks", "SCADA"]) */
+  path?: string[];
   /** Estimated study depth of the material */
   depth: TopicDepth;
   /** Cross-cutting concept tags for linking related items across sections */
@@ -155,6 +157,8 @@ export interface AppSettings {
   graphDomainOrder?: string[];
   /** Custom user order for Knowledge Graph sidebar subtopics per domain (synced via index.json) */
   graphSubtopicOrder?: Record<string, string[]>;
+  /** Custom user order for Knowledge Graph multi-level nodes keyed by parent path ("" for roots, synced via index.json) */
+  graphPathOrder?: Record<string, string[]>;
 }
 
 export const SPACE_CATEGORY_META: Record<

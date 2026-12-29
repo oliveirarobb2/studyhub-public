@@ -615,6 +615,9 @@ export async function syncLibraryToDrive(
     ...(currentSettings.graphSubtopicOrder
       ? { graphSubtopicOrder: currentSettings.graphSubtopicOrder }
       : {}),
+    ...(currentSettings.graphPathOrder
+      ? { graphPathOrder: currentSettings.graphPathOrder }
+      : {}),
   });
 
   return {
@@ -662,6 +665,7 @@ export async function restoreLibraryFromDrive(
     categories?: CategoryGroup[];
     graphDomainOrder?: string[];
     graphSubtopicOrder?: Record<string, string[]>;
+    graphPathOrder?: Record<string, string[]>;
   };
 
   // Race-condition guard: if the user created/edited/deleted anything while Drive was downloading,
@@ -673,7 +677,8 @@ export async function restoreLibraryFromDrive(
   if (
     (Array.isArray(payload.categories) && payload.categories.length > 0) ||
     Array.isArray(payload.graphDomainOrder) ||
-    (payload.graphSubtopicOrder && typeof payload.graphSubtopicOrder === 'object')
+    (payload.graphSubtopicOrder && typeof payload.graphSubtopicOrder === 'object') ||
+    (payload.graphPathOrder && typeof payload.graphPathOrder === 'object')
   ) {
     const cur = loadSettings();
     saveSettings({
@@ -686,6 +691,9 @@ export async function restoreLibraryFromDrive(
         : {}),
       ...(payload.graphSubtopicOrder && typeof payload.graphSubtopicOrder === 'object'
         ? { graphSubtopicOrder: payload.graphSubtopicOrder }
+        : {}),
+      ...(payload.graphPathOrder && typeof payload.graphPathOrder === 'object'
+        ? { graphPathOrder: payload.graphPathOrder }
         : {}),
     });
   }

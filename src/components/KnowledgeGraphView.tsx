@@ -26,6 +26,12 @@ import type {
 } from '../types';
 import { askGemini } from '../lib/gemini';
 import { t, type AppLanguage } from '../lib/i18n';
+import {
+  buildTopicTree,
+  getItemTopicPath,
+  itemMatchesTopicPath,
+  type TopicTreeNode,
+} from '../lib/graphTree';
 
 interface KnowledgeGraphViewProps {
   spaces: Space[];
@@ -49,6 +55,7 @@ interface KnowledgeGraphViewProps {
     reason: string;
     domain: string;
     subtopic: string;
+    path?: string[];
     depth: TopicDepth;
   }) => Promise<StudyItem | void> | void;
   onOpenSpace: (spaceId: string) => void;
@@ -65,6 +72,7 @@ interface SuggestedTopic {
   reason: string;
   parentNodeId: string;
   domainName: string;
+  parentPath: string[];
   created?: boolean;
 }
 
@@ -84,6 +92,7 @@ interface GraphNode {
   spaceId?: string;
   domainName?: string;
   subtopicName?: string;
+  topicPath?: string[];
   ghost?: SuggestedTopic;
 }
 
@@ -387,19 +396,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     });
 
     if (mode === 'concepts') {
-      // Group: Domain -> Subtopic -> Items (sorted beginner -> intermediate -> advanced)
-      const domainGroups = new Map<string, Map<string, StudyItem[]>>();
-      for (const it of filteredItems) {
-        const dom = it.aiContext?.domain || t(language, 'graphUnmapped');
-        const sub =
-          it.aiContext?.subtopic ||
-          spaceMap.get(it.spaceId)?.name ||
-          t(language, 'sketch');
-        if (!domainGroups.has(dom)) domainGroups.set(dom, new Map());
-        const subMap = domainGroups.get(dom)!;
-        if (!subMap.has(sub)) subMap.set(sub, []);
-        subMap.get(sub)!.push(it);
-      }
+      // Recursive multi-level tree: Domain (lvl 0) -> Subtopic (lvl 1) -> ... -> Items
+      const tree = buildTopicTree(filteredItems, {
+        graphPathOrder: settings.graphPathOrder,
+        graphDomainOrder: settings.graphDomainOrder,
+        graphSubtopicOrder: settings.graphSubtopicOrder,
+      });
 
       const depthOrder: Record<TopicDepth, number> = {
         beginner: 0,
@@ -407,179 +409,182 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         advanced: 2,
       };
 
-      const DOMAIN_X = 40;
-      const SUB_X = 330;
-      const ITEM_X = 630;
+      const BASE_X = 40;
+      const COL_STEP = 275;
       const ITEM_H = 40;
       const ITEM_GAP = 10;
-      const SUB_GAP = 22;
-      const DOMAIN_GAP = 40;
+      const BRANCH_GAP = 22;
+      const ROOT_GAP = 38;
 
       let cursorY = 30;
       const renderedItemIds = new Set<string>();
 
-      for (const [domainName, subMap] of domainGroups.entries()) {
-        const domainNodeId = `dom:${domainName}`;
-        const domainStartY = cursorY;
-        const domainCounts = { beginner: 0, intermediate: 0, advanced: 0, total: 0 };
-        const subNodesForDomain: string[] = [];
+      const layoutTopicNode = (tNode: TopicTreeNode, parentGraphId: string | null) => {
+        const graphNodeId = `topic:${tNode.key}`;
+        const nodeX = BASE_X + tNode.level * COL_STEP;
+        const nodeW = tNode.level === 0 ? 225 : 220;
+        const nodeH = tNode.level === 0 ? 62 : 52;
+        const startY = cursorY;
 
-        for (const [subName, subItems] of subMap.entries()) {
-          const subNodeId = `sub:${domainName}::${subName}`;
-          subNodesForDomain.push(subNodeId);
+        // 1. Lay out direct items attached to this topic node
+        const sortedItems = [...tNode.directItems].sort((a, b) => {
+          const da = depthOrder[a.aiContext?.depth || 'intermediate'];
+          const db = depthOrder[b.aiContext?.depth || 'intermediate'];
+          if (da !== db) return da - db;
+          return a.title.localeCompare(b.title);
+        });
 
-          const sortedItems = [...subItems].sort((a, b) => {
-            const da = depthOrder[a.aiContext?.depth || 'intermediate'];
-            const db = depthOrder[b.aiContext?.depth || 'intermediate'];
-            if (da !== db) return da - db;
-            return a.title.localeCompare(b.title);
-          });
-
-          const subStartY = cursorY;
-          const subCounts = { beginner: 0, intermediate: 0, advanced: 0, total: 0 };
-
-          for (const it of sortedItems) {
-            const d: TopicDepth = it.aiContext?.depth || 'intermediate';
-            subCounts[d] += 1;
-            subCounts.total += 1;
-            domainCounts[d] += 1;
-            domainCounts.total += 1;
-
-            const itemNodeId = `item:${it.id}`;
-            renderedItemIds.add(it.id);
-            outNodes.push({
-              id: itemNodeId,
-              kind: 'item',
-              label: it.title,
-              sublabel: spaceMap.get(it.spaceId)?.name || t(language, 'sketch'),
-              x: ITEM_X,
-              y: cursorY,
-              width: 235,
-              height: ITEM_H,
-              color: it.aiContext ? DEPTH_META[d].color : '#64748b',
-              depth: it.aiContext ? d : undefined,
-              itemId: it.id,
-              spaceId: it.spaceId,
-              domainName,
-              subtopicName: subName,
-            });
-            outEdges.push({
-              id: `e:${subNodeId}->${itemNodeId}`,
-              from: subNodeId,
-              to: itemNodeId,
-              kind: 'hierarchy',
-            });
-            cursorY += ITEM_H + ITEM_GAP;
-          }
-
-          // Attach any AI ghost suggestions targeting this subtopic
-          const subGhosts = suggestions.filter((g) => g.parentNodeId === subNodeId && !g.created);
-          for (const g of subGhosts) {
-            const gId = `ghost:${g.id}`;
-            outNodes.push({
-              id: gId,
-              kind: 'ghost',
-              label: g.title,
-              sublabel: g.reason,
-              x: ITEM_X,
-              y: cursorY,
-              width: 235,
-              height: ITEM_H,
-              color: DEPTH_META[g.depth].color,
-              depth: g.depth,
-              ghost: g,
-            });
-            outEdges.push({
-              id: `e:${subNodeId}->${gId}`,
-              from: subNodeId,
-              to: gId,
-              kind: 'ghost',
-            });
-            cursorY += ITEM_H + ITEM_GAP;
-          }
-
-          const subEndY = Math.max(subStartY + 52, cursorY - ITEM_GAP);
-          const subMidY = (subStartY + subEndY) / 2 - 26;
-
+        for (const it of sortedItems) {
+          const d: TopicDepth = it.aiContext?.depth || 'intermediate';
+          const itemNodeId = `item:${it.id}`;
+          renderedItemIds.add(it.id);
           outNodes.push({
-            id: subNodeId,
-            kind: 'subtopic',
-            label: subName,
-            x: SUB_X,
-            y: subMidY,
-            width: 225,
-            height: 52,
-            color: '#6366f1',
-            counts: subCounts,
-            domainName,
-            subtopicName: subName,
+            id: itemNodeId,
+            kind: 'item',
+            label: it.title,
+            sublabel: spaceMap.get(it.spaceId)?.name || t(language, 'sketch'),
+            x: BASE_X + (tNode.level + 1) * COL_STEP,
+            y: cursorY,
+            width: 235,
+            height: ITEM_H,
+            color: it.aiContext ? DEPTH_META[d].color : '#64748b',
+            depth: it.aiContext ? d : undefined,
+            itemId: it.id,
+            spaceId: it.spaceId,
+            domainName: tNode.path[0],
+            subtopicName: tNode.path[tNode.path.length - 1],
+            topicPath: tNode.path,
           });
           outEdges.push({
-            id: `e:${domainNodeId}->${subNodeId}`,
-            from: domainNodeId,
-            to: subNodeId,
+            id: `e:${graphNodeId}->${itemNodeId}`,
+            from: graphNodeId,
+            to: itemNodeId,
             kind: 'hierarchy',
           });
-
-          cursorY = subEndY + SUB_GAP;
+          cursorY += ITEM_H + ITEM_GAP;
         }
 
-        // Attach any AI ghost suggestions targeting this domain
-        const domGhosts = suggestions.filter((g) => g.parentNodeId === domainNodeId && !g.created);
-        for (const g of domGhosts) {
+        // 2. Recursively lay out child topic branches
+        for (const child of tNode.children) {
+          layoutTopicNode(child, graphNodeId);
+        }
+
+        // 3. Attach any AI ghost suggestions targeting this topic node
+        const nodeGhosts = suggestions.filter((g) => g.parentNodeId === graphNodeId && !g.created);
+        for (const g of nodeGhosts) {
           const gId = `ghost:${g.id}`;
           outNodes.push({
             id: gId,
             kind: 'ghost',
             label: g.title,
             sublabel: g.reason,
-            x: SUB_X,
+            x: BASE_X + (tNode.level + 1) * COL_STEP,
             y: cursorY,
-            width: 225,
-            height: 48,
+            width: 230,
+            height: 44,
             color: DEPTH_META[g.depth].color,
             depth: g.depth,
             ghost: g,
           });
           outEdges.push({
-            id: `e:${domainNodeId}->${gId}`,
-            from: domainNodeId,
+            id: `e:${graphNodeId}->${gId}`,
+            from: graphNodeId,
             to: gId,
             kind: 'ghost',
           });
-          cursorY += 58;
+          cursorY += 54;
         }
 
-        const domainEndY = Math.max(domainStartY + 62, cursorY - SUB_GAP);
-        const domainMidY = (domainStartY + domainEndY) / 2 - 31;
+        const endY = Math.max(startY + nodeH, cursorY - ITEM_GAP);
+        const midY = (startY + endY) / 2 - nodeH / 2;
 
         outNodes.push({
-          id: domainNodeId,
-          kind: 'domain',
-          label: domainName,
-          x: DOMAIN_X,
-          y: domainMidY,
-          width: 220,
-          height: 62,
-          color: domainName === t(language, 'graphUnmapped') ? '#64748b' : '#818cf8',
-          counts: domainCounts,
-          domainName,
+          id: graphNodeId,
+          kind: tNode.level === 0 ? 'domain' : 'subtopic',
+          label: tNode.name,
+          x: nodeX,
+          y: midY,
+          width: nodeW,
+          height: nodeH,
+          color: tNode.level === 0 ? '#818cf8' : tNode.level === 1 ? '#6366f1' : '#38bdf8',
+          counts: tNode.counts,
+          domainName: tNode.path[0],
+          subtopicName: tNode.path[tNode.path.length - 1],
+          topicPath: tNode.path,
         });
+        if (parentGraphId) {
+          outEdges.push({
+            id: `e:${parentGraphId}->${graphNodeId}`,
+            from: parentGraphId,
+            to: graphNodeId,
+            kind: 'hierarchy',
+          });
+        }
 
-        cursorY = domainEndY + DOMAIN_GAP;
+        cursorY = endY + (tNode.level === 0 ? ROOT_GAP : BRANCH_GAP);
+      };
+
+      for (const root of tree.roots) {
+        layoutTopicNode(root, null);
       }
 
-      // Cross-subtopic / cross-section concept bridges
+      // Render unmapped items bucket if any match the current filter
+      if (tree.unmappedItems.length > 0) {
+        const unmappedLabel = t(language, 'graphUnmapped');
+        const unmappedNodeId = 'topic:__unmapped__';
+        const startY = cursorY;
+        const counts = { beginner: 0, intermediate: tree.unmappedItems.length, advanced: 0, total: tree.unmappedItems.length };
+
+        for (const it of tree.unmappedItems) {
+          const itemNodeId = `item:${it.id}`;
+          renderedItemIds.add(it.id);
+          outNodes.push({
+            id: itemNodeId,
+            kind: 'item',
+            label: it.title,
+            sublabel: spaceMap.get(it.spaceId)?.name || t(language, 'sketch'),
+            x: BASE_X + COL_STEP,
+            y: cursorY,
+            width: 235,
+            height: ITEM_H,
+            color: '#64748b',
+            itemId: it.id,
+            spaceId: it.spaceId,
+            domainName: unmappedLabel,
+          });
+          outEdges.push({
+            id: `e:${unmappedNodeId}->${itemNodeId}`,
+            from: unmappedNodeId,
+            to: itemNodeId,
+            kind: 'hierarchy',
+          });
+          cursorY += ITEM_H + ITEM_GAP;
+        }
+        const endY = Math.max(startY + 62, cursorY - ITEM_GAP);
+        outNodes.push({
+          id: unmappedNodeId,
+          kind: 'domain',
+          label: unmappedLabel,
+          x: BASE_X,
+          y: (startY + endY) / 2 - 31,
+          width: 225,
+          height: 62,
+          color: '#64748b',
+          counts,
+          domainName: unmappedLabel,
+        });
+        cursorY = endY + ROOT_GAP;
+      }
+
+      // Cross-branch / cross-section concept bridges
       for (const link of crossLinks) {
         if (!renderedItemIds.has(link.a) || !renderedItemIds.has(link.b)) continue;
         const itemA = itemMap.get(link.a);
         const itemB = itemMap.get(link.b);
         if (!itemA || !itemB) continue;
-        // Only draw bridge if they live in different subtopics or different sections
-        const sameSub =
-          itemA.aiContext?.domain === itemB.aiContext?.domain &&
-          itemA.aiContext?.subtopic === itemB.aiContext?.subtopic;
-        if (sameSub && itemA.spaceId === itemB.spaceId) continue;
+        const pathA = (getItemTopicPath(itemA) || []).join('/');
+        const pathB = (getItemTopicPath(itemB) || []).join('/');
+        if (pathA && pathA === pathB && itemA.spaceId === itemB.spaceId) continue;
 
         outEdges.push({
           id: `bridge:${link.a}<->${link.b}`,
@@ -755,8 +760,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
     try {
       const BATCH_SIZE = 20;
-      const vocabDomains = new Set(existingVocabulary.domains);
-      const vocabSubtopics = new Set(existingVocabulary.subtopics);
+      const vocabPaths = new Set<string>(
+        items
+          .map((it) => getItemTopicPath(it))
+          .filter((p): p is string[] => Boolean(p && p.length > 0))
+          .map((p) => p.join(' > '))
+      );
       const vocabConcepts = new Set(existingVocabulary.concepts);
       const allUpdates: Array<{ id: string; aiContext: ItemAiContext }> = [];
 
@@ -773,21 +782,22 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           .map((it) => buildCompactDigest(it, spaceMap.get(it.spaceId)?.name || 'Sketch'))
           .join('\n');
 
-        const prompt = `Analyze these StudyHub study items and classify each one into a coherent Knowledge Graph by thematic domain, subtopic, study depth, and cross-cutting concepts.
+        const prompt = `Analyze these StudyHub study items and classify each one into an organic, flexible multi-level Knowledge Graph by topic path, study depth, and cross-cutting concepts.
 
 RULES:
-- Reply ONLY with a valid JSON object: {"items": [{"id": "...", "domain": "...", "subtopic": "...", "depth": "beginner"|"intermediate"|"advanced", "concepts": ["...", "..."]}]}
-- Use ${langLabel} for domain, subtopic, and concept names (keep established technical acronyms like SCADA, CLP, PLC, TCP/IP, LaTeX as-is).
-- Reuse names from EXISTING VOCABULARY below whenever the meaning matches (to avoid duplicates), and freely create concise new names whenever a genuinely new theme or concept appears.
-- "domain": broad subject (2-4 words max).
-- "subtopic": specific topic inside that domain (2-5 words max).
+- Reply ONLY with a valid JSON object: {"items": [{"id": "...", "path": ["Area", "Topic", ...], "depth": "beginner"|"intermediate"|"advanced", "concepts": ["...", "..."]}]}
+- Use ${langLabel} for path segments and concept names (keep established technical acronyms like SCADA, CLP, PLC, TCP/IP, LaTeX as-is).
+- "path": array of 2 to 4 concise strings (each 1-4 words) ordered from broad domain to specific topic.
+  - Keep broad or lightly covered subjects concise at 2 levels (e.g. ["Proxmox", "Virtualização"]).
+  - Only branch into 3 or 4 levels when a subject genuinely has deeper specialization or multiple sub-areas (e.g. ["Automação Industrial", "Redes Industriais", "Protocolos", "Modbus TCP"]).
+- Reuse prefixes and names from EXISTING PATHS and CONCEPTS below whenever the meaning matches (to keep the tree cohesive without duplicates), and freely create new branches when a new topic appears.
 - "depth": "beginner" (intro/overview/definitions), "intermediate" (application/methods/exercises), or "advanced" (deep theory/architecture/research/edge cases).
 - "concepts": 2 to 4 concise key concepts for cross-section linking.
 
-EXISTING VOCABULARY (prefer reusing when matching):
-Domains: ${JSON.stringify(Array.from(vocabDomains).slice(0, 40))}
-Subtopics: ${JSON.stringify(Array.from(vocabSubtopics).slice(0, 60))}
-Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
+EXISTING PATHS (prefer extending or reusing when matching):
+${JSON.stringify(Array.from(vocabPaths).slice(0, 60))}
+EXISTING CONCEPTS:
+${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
 
         const res = await askGemini({
           prompt,
@@ -799,6 +809,7 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
         const parsed = extractJsonFromReply(res.reply) as {
           items?: Array<{
             id?: string;
+            path?: string[];
             domain?: string;
             subtopic?: string;
             depth?: string;
@@ -812,8 +823,21 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
           if (!entry?.id) continue;
           const orig = itemMap.get(entry.id);
           if (!orig) continue;
-          const domain = String(entry.domain || '').trim() || (spaceMap.get(orig.spaceId)?.name || 'General');
-          const subtopic = String(entry.subtopic || '').trim() || domain;
+          const fallbackDomain = spaceMap.get(orig.spaceId)?.name || 'General';
+          let path: string[] = [];
+          if (Array.isArray(entry.path) && entry.path.length > 0) {
+            path = entry.path
+              .map((s: unknown) => String(s || '').trim())
+              .filter(Boolean)
+              .slice(0, 4);
+          }
+          if (path.length === 0) {
+            const dom = String(entry.domain || '').trim() || fallbackDomain;
+            const sub = String(entry.subtopic || '').trim();
+            path = sub && sub !== dom ? [dom, sub] : [dom];
+          }
+          const domain = path[0];
+          const subtopic = path[path.length - 1];
           const depth = normalizeDepth(entry.depth);
           const concepts: string[] = Array.isArray(entry.concepts)
             ? entry.concepts
@@ -822,8 +846,7 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
                 .slice(0, 5)
             : [];
 
-          vocabDomains.add(domain);
-          vocabSubtopics.add(subtopic);
+          vocabPaths.add(path.join(' > '));
           concepts.forEach((c: string) => vocabConcepts.add(c));
 
           allUpdates.push({
@@ -831,6 +854,7 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
             aiContext: {
               domain,
               subtopic,
+              path,
               depth,
               concepts,
               analyzedAt: now,
@@ -874,22 +898,26 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
 
       let contextSummary = '';
       if (node.kind === 'domain' || node.kind === 'subtopic') {
-        const matching = items.filter(
-          (i) =>
-            (i.aiContext?.domain || t(language, 'graphUnmapped')) === node.domainName &&
-            (!node.subtopicName || i.aiContext?.subtopic === node.subtopicName)
-        );
-        const existingSubs = Array.from(
-          new Set(matching.map((m) => m.aiContext?.subtopic).filter(Boolean))
+        const targetPath = node.topicPath || (node.domainName ? [node.domainName] : []);
+        const matching =
+          targetPath.length > 0 && node.domainName !== t(language, 'graphUnmapped')
+            ? items.filter((i) => itemMatchesTopicPath(i, targetPath))
+            : items.filter((i) => !i.aiContext);
+        const childBranches = Array.from(
+          new Set(
+            matching
+              .map((m) => getItemTopicPath(m))
+              .filter((p): p is string[] => Boolean(p && p.length > targetPath.length))
+              .map((p) => p.slice(targetPath.length).join(' > '))
+          )
         );
         const coveredConcepts = Array.from(
           new Set(matching.flatMap((m) => m.aiContext?.concepts || []).filter(Boolean))
         ).slice(0, 30);
         contextSummary = [
-          `Target topic: ${node.label}`,
-          node.domainName && node.kind === 'subtopic' ? `Parent domain: ${node.domainName}` : '',
+          `Target branch path: ${targetPath.join(' > ') || node.label}`,
           formatCoverage(matching),
-          `Existing subtopics: ${existingSubs.join(', ') || 'None'}`,
+          `Existing sub-branches: ${childBranches.join(', ') || 'None'}`,
           coveredConcepts.length > 0
             ? `Already covered concepts: ${coveredConcepts.join(', ')}`
             : '',
@@ -948,6 +976,8 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
         node.domainName && node.domainName !== t(language, 'graphUnmapped')
           ? node.domainName
           : node.label;
+      const resolvedParentPath =
+        node.topicPath && node.topicPath.length > 0 ? node.topicPath : [resolvedDomain];
       const created: SuggestedTopic[] = rawList
         .filter((s) => s?.title)
         .slice(0, 5)
@@ -958,6 +988,7 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
           reason: String(s.reason || '').trim(),
           parentNodeId: node.id,
           domainName: resolvedDomain,
+          parentPath: resolvedParentPath,
         }));
 
       setSuggestions((prev) => [
@@ -988,11 +1019,13 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
   };
 
   const handleCreateSketchNoteFromSuggestion = async (sug: SuggestedTopic) => {
+    const nextPath = [...sug.parentPath, sug.title].slice(0, 4);
     await onCreateSketchNote({
       title: sug.title,
       reason: sug.reason,
-      domain: sug.domainName,
-      subtopic: sug.title,
+      domain: nextPath[0] || sug.domainName,
+      subtopic: nextPath[nextPath.length - 1] || sug.title,
+      path: nextPath,
       depth: sug.depth,
     });
     setSuggestions((prev) =>
@@ -1100,24 +1133,19 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
   // Compute inspector data for the selected node
   const inspectorItems = useMemo(() => {
     if (!selectedNode) return [];
-    if (selectedNode.kind === 'domain') {
-      return items.filter(
-        (i) => (i.aiContext?.domain || t(language, 'graphUnmapped')) === selectedNode.domainName
-      );
-    }
-    if (selectedNode.kind === 'subtopic') {
-      return items.filter(
-        (i) =>
-          (i.aiContext?.domain || t(language, 'graphUnmapped')) === selectedNode.domainName &&
-          (i.aiContext?.subtopic || spaceMap.get(i.spaceId)?.name || t(language, 'sketch')) ===
-            selectedNode.subtopicName
-      );
+    if (selectedNode.kind === 'domain' || selectedNode.kind === 'subtopic') {
+      if (selectedNode.topicPath && selectedNode.topicPath.length > 0) {
+        return items.filter((i) => itemMatchesTopicPath(i, selectedNode.topicPath!));
+      }
+      if (selectedNode.domainName === t(language, 'graphUnmapped')) {
+        return items.filter((i) => !i.aiContext);
+      }
     }
     if (selectedNode.kind === 'space' && selectedNode.spaceId) {
       return items.filter((i) => i.spaceId === selectedNode.spaceId);
     }
     return [];
-  }, [selectedNode, items, spaceMap, language]);
+  }, [selectedNode, items, language]);
 
   const relatedItemsForSelected = useMemo(() => {
     if (!selectedNode?.itemId) return [];

@@ -17,6 +17,7 @@ import {
   Loader2,
   Mic,
   Moon,
+  Network,
   PenLine,
   PenTool,
   Pin,
@@ -37,6 +38,7 @@ import type {
   AppSettings,
   CategoryGroup,
   CategoryIconKey,
+  ItemAiContext,
   ItemType,
   Space,
   SpaceCategory,
@@ -65,6 +67,7 @@ import {
 } from './components/CategoryModal';
 import { CalculatorWidget, type CalcHistoryEntry } from './components/CalculatorWidget';
 import { CalendarView } from './components/CalendarView';
+import { KnowledgeGraphView } from './components/KnowledgeGraphView';
 import { StudyTimer } from './components/StudyTimer';
 import { LoginGate } from './components/LoginGate';
 import { IS_DEMO_MODE } from './lib/demo';
@@ -102,7 +105,7 @@ const CATEGORY_ICONS: Record<SpaceCategory, React.FC<{ className?: string }>> = 
   project: FolderKanban,
 };
 
-type NavFilter = 'all' | 'pinned' | 'sketch' | 'calendar' | string; // space.id
+type NavFilter = 'all' | 'pinned' | 'sketch' | 'calendar' | 'graph' | string; // space.id
 type AppTheme = 'dark' | 'light' | 'gray';
 
 const THEME_ORDER: AppTheme[] = ['dark', 'light', 'gray'];
@@ -166,16 +169,20 @@ export default function App() {
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const calendarReturnRef = useRef<{ nav: NavFilter; activeItemId: string | null } | null>(null);
 
-  const openCalendar = () => {
-    if (nav !== 'calendar' || activeItemId !== null) {
+  const openOverlayView = (target: 'calendar' | 'graph') => {
+    const isOverlay = nav === 'calendar' || nav === 'graph';
+    if (!isOverlay || activeItemId !== null) {
       calendarReturnRef.current = {
-        nav: nav === 'calendar' ? (calendarReturnRef.current?.nav ?? 'all') : nav,
+        nav: isOverlay ? (calendarReturnRef.current?.nav ?? 'all') : nav,
         activeItemId,
       };
     }
-    setNav('calendar');
+    setNav(target);
     setActiveItemId(null);
   };
+
+  const openCalendar = () => openOverlayView('calendar');
+  const openGraph = () => openOverlayView('graph');
 
   const closeCalendar = () => {
     const prev = calendarReturnRef.current;
@@ -1415,6 +1422,57 @@ export default function App() {
     scheduleAutoSync(800);
   };
 
+  const saveItemsAiContext = async (
+    updates: Array<{ id: string; aiContext: ItemAiContext }>
+  ) => {
+    if (updates.length === 0) return;
+    lastLocalChangeAtRef.current = Date.now();
+    dirtyVersionRef.current += 1;
+    const byId = new Map(updates.map((u) => [u.id, u.aiContext]));
+    setItems((prev) =>
+      prev.map((it) => (byId.has(it.id) ? { ...it, aiContext: byId.get(it.id) } : it))
+    );
+    await Promise.all(
+      updates.map((u) => db.items.update(u.id, { aiContext: u.aiContext }))
+    );
+    scheduleAutoSync(800);
+  };
+
+  const createSpaceFromGraph = async (data: {
+    name: string;
+    category: string;
+    color: string;
+    description: string;
+    parentId?: string;
+  }): Promise<Space> => {
+    const siblings = spaces.filter(
+      (s) =>
+        (s.parentId || undefined) === (data.parentId || undefined) &&
+        (data.parentId ? true : s.category === data.category)
+    );
+    const maxOrder = siblings.reduce(
+      (acc, s, idx) => Math.max(acc, typeof s.order === 'number' ? s.order : idx),
+      -1
+    );
+    const sp: Space = {
+      id: uid('space'),
+      name: data.name,
+      category: data.category,
+      color: data.color,
+      description: data.description,
+      ...(data.parentId ? { parentId: data.parentId } : {}),
+      order: maxOrder + 1,
+      createdAt: Date.now(),
+    };
+    await db.spaces.add(sp);
+    setSpaces((prev) => sortSpaces([...prev, sp]));
+    if (data.parentId) {
+      setExpandedSpaces((prev) => ({ ...prev, [data.parentId!]: true }));
+    }
+    scheduleAutoSync(800);
+    return sp;
+  };
+
   const spaceById = (id: string) =>
     id === SKETCH_SPACE_ID
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
@@ -1545,7 +1603,7 @@ export default function App() {
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 if (activeItemId) setActiveItemId(null);
-                if (nav === 'calendar') setNav('all');
+                if (nav === 'calendar' || nav === 'graph') setNav('all');
               }}
               placeholder={tr(lang, 'searchPlaceholder')}
               className="w-full rounded-lg bg-surface border border-surface-border pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
@@ -1554,6 +1612,27 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Knowledge Graph icon toggle (between Search and Calendar) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (nav === 'graph' && !activeItemId) {
+                closeCalendar();
+              } else {
+                openGraph();
+              }
+            }}
+            className={`inline-flex items-center justify-center p-1.5 rounded-lg border transition ${
+              nav === 'graph' && !activeItemId
+                ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
+                : 'bg-surface border-surface-border text-slate-200 hover:border-indigo-500/40 hover:text-white'
+            }`}
+            title={tr(lang, 'knowledgeGraph')}
+            aria-label={tr(lang, 'knowledgeGraph')}
+          >
+            <Network className="w-4 h-4 text-indigo-400" />
+          </button>
+
           {/* Study Calendar toggle */}
           <button
             type="button"
@@ -2368,6 +2447,26 @@ export default function App() {
               onSaveSyllabusFile={saveSyllabusFileAsItem}
               onApplySyllabusSchedule={applySyllabusSchedule}
               onDeleteSyllabusAndEvents={deleteSyllabusAndEvents}
+              onOpenSpace={(spaceId) => {
+                calendarReturnRef.current = null;
+                setNav(spaceId);
+                setActiveItemId(null);
+              }}
+              onOpenItem={(itemId) => {
+                setActiveItemId(itemId);
+              }}
+              onClose={closeCalendar}
+            />
+          ) : nav === 'graph' ? (
+            <KnowledgeGraphView
+              spaces={spaces}
+              categories={categories}
+              items={items}
+              flattenedSpaces={flattenSpaces()}
+              settings={settings}
+              language={lang}
+              onSaveItemsAiContext={saveItemsAiContext}
+              onCreateSpace={createSpaceFromGraph}
               onOpenSpace={(spaceId) => {
                 calendarReturnRef.current = null;
                 setNav(spaceId);

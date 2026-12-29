@@ -33,6 +33,23 @@ export interface Space {
 
 export type ItemType = 'note' | 'canvas' | 'pdf' | 'audio' | 'youtube' | 'link' | 'image';
 
+export type TopicDepth = 'beginner' | 'intermediate' | 'advanced';
+
+export interface ItemAiContext {
+  /** High-level thematic domain (e.g. "Industrial Networks", "Calculus") */
+  domain: string;
+  /** Specific subtopic within the domain (e.g. "SCADA & Telemetry") */
+  subtopic: string;
+  /** Estimated study depth of the material */
+  depth: TopicDepth;
+  /** Cross-cutting concept tags for linking related items across sections */
+  concepts: string[];
+  /** Timestamp when AI analyzed this item */
+  analyzedAt: number;
+  /** Snapshot of item.updatedAt when analyzed (enables incremental re-indexing without mutating updatedAt) */
+  sourceUpdatedAt: number;
+}
+
 export interface Annotation {
   id: string;
   text: string;
@@ -81,6 +98,8 @@ export interface StudyItem {
     instructions?: string;
     lastSyncedAt: number;
   };
+  /** Incremental AI-extracted thematic context & depth for the Knowledge Graph (synced via index.json) */
+  aiContext?: ItemAiContext;
 }
 
 export interface StoredFile {

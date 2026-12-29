@@ -59,3 +59,5 @@ Quick reference for continuing development on StudyHub in a fresh session.
   - Optionally add a conflict/freshness check on `focus` when returning to an idle tab after editing on another device, before pushing local edits over a newer remote `index.json`.
 - **Resizable Annotations & Notes Inputs (`MediaViewer.tsx`):**
   - Allow vertically resizing (e.g., drag handle / `resize-y` / expandable height) the Notes textarea and the `Add annotation...` input in the **Annotations & Notes** side panel across media items (PDFs, Audio, YouTube, Images, Links) so long notes and annotations are comfortable to read and edit.
+- **Study Session Timer (Header Button next to Calendar):**
+  - Add a **Study Timer** button next to the **Calendar** button in the top header (`src/App.tsx`) to time or set countdown durations for study sessions (e.g., stopwatch + custom/Pomodoro countdown, optional live time indicator in the header, and gentle completion alert).

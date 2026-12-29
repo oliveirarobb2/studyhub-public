@@ -859,10 +859,16 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
         const existingSubs = Array.from(
           new Set(matching.map((m) => m.aiContext?.subtopic).filter(Boolean))
         );
+        const coveredConcepts = Array.from(
+          new Set(matching.flatMap((m) => m.aiContext?.concepts || []).filter(Boolean))
+        ).slice(0, 30);
         contextSummary = [
           `Target topic: ${node.label}`,
           node.domainName && node.kind === 'subtopic' ? `Parent domain: ${node.domainName}` : '',
           `Existing subtopics: ${existingSubs.join(', ') || 'None'}`,
+          coveredConcepts.length > 0
+            ? `Already covered concepts: ${coveredConcepts.join(', ')}`
+            : '',
           `Existing study items (${matching.length}):`,
           ...matching
             .slice(0, 25)
@@ -873,12 +879,24 @@ Concepts: ${JSON.stringify(Array.from(vocabConcepts).slice(0, 80))}`;
       } else if (node.kind === 'space' && node.spaceId) {
         const spItems = items.filter((i) => i.spaceId === node.spaceId);
         const childSpaces = spaces.filter((s) => s.parentId === node.spaceId);
+        const coveredConcepts = Array.from(
+          new Set(spItems.flatMap((m) => m.aiContext?.concepts || []).filter(Boolean))
+        ).slice(0, 30);
         contextSummary = [
           `Target section: ${node.label}`,
           `Existing subsections: ${childSpaces.map((s) => s.name).join(', ') || 'None'}`,
+          coveredConcepts.length > 0
+            ? `Already covered concepts: ${coveredConcepts.join(', ')}`
+            : '',
           `Existing study items (${spItems.length}):`,
-          ...spItems.slice(0, 25).map((m) => `- ${m.title}`),
-        ].join('\n');
+          ...spItems
+            .slice(0, 25)
+            .map((m) =>
+              m.aiContext ? `- [${m.aiContext.depth}] ${m.title}` : `- ${m.title}`
+            ),
+        ]
+          .filter(Boolean)
+          .join('\n');
       }
 
       const prompt = `Based on the student's current study coverage below, suggest 4 high-value next subtopics to deepen their mastery (progressing logically from gaps in fundamentals to intermediate/advanced concepts).

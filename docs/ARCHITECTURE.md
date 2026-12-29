@@ -57,3 +57,5 @@ Quick reference for continuing development on StudyHub in a fresh session.
 - **Render Free-Tier Cold-Start Sync Resilience:**
   - Add automatic retry with backoff in `runDriveSync` (e.g., retry after ~10–15s when `/api/drive/token` fails due to a Render cold-start timeout/502) so the sync indicator recovers automatically without requiring a manual click.
   - Optionally add a conflict/freshness check on `focus` when returning to an idle tab after editing on another device, before pushing local edits over a newer remote `index.json`.
+- **Resizable Annotations & Notes Inputs (`MediaViewer.tsx`):**
+  - Allow vertically resizing (e.g., drag handle / `resize-y` / expandable height) the Notes textarea and the `Add annotation...` input in the **Annotations & Notes** side panel across media items (PDFs, Audio, YouTube, Images, Links) so long notes and annotations are comfortable to read and edit.

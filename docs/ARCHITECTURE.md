@@ -41,6 +41,7 @@ Quick reference for continuing development on StudyHub in a fresh session.
 2. **Sidebar Drag-and-Drop Rules:**
    - Top-level categories can only be reordered among other top-level categories.
    - Spaces and subsections can only be reordered among exact siblings (`areSpaceSiblings`: same `parentId` and, for root spaces, same `category`) — never re-parented via drag.
+   - In Graph sidebar mode (`sidebarMode === 'graph'`), domains can only be reordered among domains and subtopics strictly within the same domain (`graphDomainOrder` & `graphSubtopicOrder`, synced via `index.json`); newly AI-mapped domains/subtopics append in alphabetical order.
    - Direction-based positioning (`srcIdx < tgtIdx ? 'after' : 'before'`) avoids adjacent-item dead zones.
    - Root file-drop handler checks `e.dataTransfer.types.includes('Files')` so internal drag-and-drop never triggers the file upload overlay.
 

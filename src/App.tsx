@@ -147,6 +147,18 @@ export default function App() {
     return 'sections';
   });
   const [expandedDomains, setExpandedDomains] = useState<Record<string, boolean>>({});
+  const graphDragRef = useRef<
+    { kind: 'domain'; domain: string } | { kind: 'subtopic'; domain: string; subtopic: string } | null
+  >(null);
+  const [graphDrag, setGraphDrag] = useState<
+    { kind: 'domain'; domain: string } | { kind: 'subtopic'; domain: string; subtopic: string } | null
+  >(null);
+  const [graphDrop, setGraphDrop] = useState<{
+    kind: 'domain' | 'subtopic';
+    domain: string;
+    subtopic?: string;
+    position: 'before' | 'after';
+  } | null>(null);
   const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
@@ -768,15 +780,79 @@ export default function App() {
       subEntry.depths[d] += 1;
     }
 
-    const domains = Array.from(map.values())
-      .map((d) => ({
+    const applyCustomThenAlpha = (names: string[], custom?: string[]): string[] => {
+      const nameSet = new Set(names);
+      const ordered = (custom || []).filter((n) => nameSet.has(n));
+      const orderedSet = new Set(ordered);
+      const remaining = names
+        .filter((n) => !orderedSet.has(n))
+        .sort((a, b) => a.localeCompare(b));
+      return [...ordered, ...remaining];
+    };
+
+    const domainOrder = applyCustomThenAlpha(
+      Array.from(map.keys()),
+      settings.graphDomainOrder
+    );
+
+    const domains = domainOrder.map((domName) => {
+      const d = map.get(domName)!;
+      const subOrder = applyCustomThenAlpha(
+        Array.from(d.subtopics.keys()),
+        settings.graphSubtopicOrder?.[domName]
+      );
+      return {
         ...d,
-        subtopics: Array.from(d.subtopics.values()).sort((a, b) => a.name.localeCompare(b.name)),
-      }))
-      .sort((a, b) => a.domain.localeCompare(b.domain));
+        subtopics: subOrder.map((sName) => d.subtopics.get(sName)!),
+      };
+    });
 
     return { domains, unmappedCount };
-  }, [items]);
+  }, [items, settings.graphDomainOrder, settings.graphSubtopicOrder]);
+
+  const reorderGraphDomain = (
+    srcDomain: string,
+    tgtDomain: string,
+    position: 'before' | 'after'
+  ) => {
+    if (srcDomain === tgtDomain) return;
+    const currentOrder = graphSidebarTree.domains.map((d) => d.domain);
+    const filtered = currentOrder.filter((d) => d !== srcDomain);
+    const tgtIdx = filtered.indexOf(tgtDomain);
+    if (tgtIdx < 0) return;
+    const insertIdx = position === 'before' ? tgtIdx : tgtIdx + 1;
+    filtered.splice(insertIdx, 0, srcDomain);
+    updateSettings({
+      ...settingsRef.current,
+      graphDomainOrder: filtered,
+    });
+    scheduleAutoSync(800);
+  };
+
+  const reorderGraphSubtopic = (
+    domain: string,
+    srcSub: string,
+    tgtSub: string,
+    position: 'before' | 'after'
+  ) => {
+    if (srcSub === tgtSub) return;
+    const domEntry = graphSidebarTree.domains.find((d) => d.domain === domain);
+    if (!domEntry) return;
+    const currentOrder = domEntry.subtopics.map((s) => s.name);
+    const filtered = currentOrder.filter((s) => s !== srcSub);
+    const tgtIdx = filtered.indexOf(tgtSub);
+    if (tgtIdx < 0) return;
+    const insertIdx = position === 'before' ? tgtIdx : tgtIdx + 1;
+    filtered.splice(insertIdx, 0, srcSub);
+    updateSettings({
+      ...settingsRef.current,
+      graphSubtopicOrder: {
+        ...(settingsRef.current.graphSubtopicOrder || {}),
+        [domain]: filtered,
+      },
+    });
+    scheduleAutoSync(800);
+  };
 
   const switchSidebarMode = (next: 'sections' | 'graph') => {
     setSidebarMode(next);
@@ -2119,13 +2195,72 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  {graphSidebarTree.domains.map((dom) => {
+                  {graphSidebarTree.domains.map((dom, domIdx) => {
                     const isExpanded = expandedDomains[dom.domain] !== false;
                     const domNavKey = `gdom:${dom.domain}`;
                     const isDomActive = nav === domNavKey && !activeItemId;
+                    const isDomDropBefore =
+                      graphDrop?.kind === 'domain' &&
+                      graphDrop.domain === dom.domain &&
+                      graphDrop.position === 'before';
+                    const isDomDropAfter =
+                      graphDrop?.kind === 'domain' &&
+                      graphDrop.domain === dom.domain &&
+                      graphDrop.position === 'after';
+
                     return (
-                      <div key={dom.domain} className="space-y-0.5">
-                        <div className="flex items-center gap-1">
+                      <div
+                        key={dom.domain}
+                        onDragOver={(e) => {
+                          const drag = graphDragRef.current;
+                          if (!drag || drag.kind !== 'domain' || drag.domain === dom.domain) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const srcIdx = graphSidebarTree.domains.findIndex(
+                            (d) => d.domain === drag.domain
+                          );
+                          const pos: 'before' | 'after' = srcIdx < domIdx ? 'after' : 'before';
+                          setGraphDrop({ kind: 'domain', domain: dom.domain, position: pos });
+                        }}
+                        onDrop={(e) => {
+                          const drag = graphDragRef.current;
+                          if (!drag || drag.kind !== 'domain' || drag.domain === dom.domain) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const srcIdx = graphSidebarTree.domains.findIndex(
+                            (d) => d.domain === drag.domain
+                          );
+                          const pos: 'before' | 'after' = srcIdx < domIdx ? 'after' : 'before';
+                          reorderGraphDomain(drag.domain, dom.domain, pos);
+                          graphDragRef.current = null;
+                          setGraphDrag(null);
+                          setGraphDrop(null);
+                        }}
+                        className={`space-y-0.5 rounded-md transition ${
+                          isDomDropBefore ? 'border-t-2 border-indigo-400 pt-0.5' : ''
+                        } ${isDomDropAfter ? 'border-b-2 border-indigo-400 pb-0.5' : ''} ${
+                          graphDrag?.kind === 'domain' && graphDrag.domain === dom.domain
+                            ? 'opacity-45'
+                            : ''
+                        }`}
+                      >
+                        <div
+                          draggable
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', `gdom:${dom.domain}`);
+                            const drag = { kind: 'domain' as const, domain: dom.domain };
+                            graphDragRef.current = drag;
+                            setGraphDrag(drag);
+                          }}
+                          onDragEnd={() => {
+                            graphDragRef.current = null;
+                            setGraphDrag(null);
+                            setGraphDrop(null);
+                          }}
+                          className="flex items-center gap-1 cursor-grab active:cursor-grabbing"
+                        >
                           <button
                             type="button"
                             onClick={() =>
@@ -2174,7 +2309,7 @@ export default function App() {
 
                         {isExpanded && (
                           <div className="pl-4 space-y-0.5">
-                            {dom.subtopics.map((sub) => {
+                            {dom.subtopics.map((sub, subIdx) => {
                               const subNavKey = `gsub:${dom.domain}::${sub.name}`;
                               const isSubActive = nav === subNavKey && !activeItemId;
                               const dotColor =
@@ -2183,19 +2318,109 @@ export default function App() {
                                   : sub.depths.intermediate > 0
                                   ? '#6366f1'
                                   : '#10b981';
+                              const isSubDropBefore =
+                                graphDrop?.kind === 'subtopic' &&
+                                graphDrop.domain === dom.domain &&
+                                graphDrop.subtopic === sub.name &&
+                                graphDrop.position === 'before';
+                              const isSubDropAfter =
+                                graphDrop?.kind === 'subtopic' &&
+                                graphDrop.domain === dom.domain &&
+                                graphDrop.subtopic === sub.name &&
+                                graphDrop.position === 'after';
+                              const isDraggingThisSub =
+                                graphDrag?.kind === 'subtopic' &&
+                                graphDrag.domain === dom.domain &&
+                                graphDrag.subtopic === sub.name;
+
                               return (
                                 <button
                                   key={sub.name}
                                   type="button"
+                                  draggable
+                                  onDragStart={(e) => {
+                                    e.stopPropagation();
+                                    e.dataTransfer.effectAllowed = 'move';
+                                    e.dataTransfer.setData(
+                                      'text/plain',
+                                      `gsub:${dom.domain}::${sub.name}`
+                                    );
+                                    const drag = {
+                                      kind: 'subtopic' as const,
+                                      domain: dom.domain,
+                                      subtopic: sub.name,
+                                    };
+                                    graphDragRef.current = drag;
+                                    setGraphDrag(drag);
+                                  }}
+                                  onDragEnd={() => {
+                                    graphDragRef.current = null;
+                                    setGraphDrag(null);
+                                    setGraphDrop(null);
+                                  }}
+                                  onDragOver={(e) => {
+                                    const drag = graphDragRef.current;
+                                    // Strictly sibling subtopics within the SAME domain — never re-parent
+                                    if (
+                                      !drag ||
+                                      drag.kind !== 'subtopic' ||
+                                      drag.domain !== dom.domain ||
+                                      drag.subtopic === sub.name
+                                    ) {
+                                      return;
+                                    }
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const srcIdx = dom.subtopics.findIndex(
+                                      (s) => s.name === drag.subtopic
+                                    );
+                                    const pos: 'before' | 'after' =
+                                      srcIdx < subIdx ? 'after' : 'before';
+                                    setGraphDrop({
+                                      kind: 'subtopic',
+                                      domain: dom.domain,
+                                      subtopic: sub.name,
+                                      position: pos,
+                                    });
+                                  }}
+                                  onDrop={(e) => {
+                                    const drag = graphDragRef.current;
+                                    if (
+                                      !drag ||
+                                      drag.kind !== 'subtopic' ||
+                                      drag.domain !== dom.domain ||
+                                      drag.subtopic === sub.name
+                                    ) {
+                                      return;
+                                    }
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const srcIdx = dom.subtopics.findIndex(
+                                      (s) => s.name === drag.subtopic
+                                    );
+                                    const pos: 'before' | 'after' =
+                                      srcIdx < subIdx ? 'after' : 'before';
+                                    reorderGraphSubtopic(
+                                      dom.domain,
+                                      drag.subtopic,
+                                      sub.name,
+                                      pos
+                                    );
+                                    graphDragRef.current = null;
+                                    setGraphDrag(null);
+                                    setGraphDrop(null);
+                                  }}
                                   onClick={() => {
                                     setNav(subNavKey);
                                     setActiveItemId(null);
                                   }}
-                                  className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs transition ${
+                                  className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs transition cursor-grab active:cursor-grabbing ${
                                     isSubActive
                                       ? 'bg-indigo-500/20 text-indigo-200 font-medium'
                                       : 'text-slate-300 hover:bg-surface-hover'
-                                  }`}
+                                  } ${isSubDropBefore ? 'border-t-2 border-indigo-400' : ''} ${
+                                    isSubDropAfter ? 'border-b-2 border-indigo-400' : ''
+                                  } ${isDraggingThisSub ? 'opacity-45' : ''}`}
                                 >
                                   <span className="flex items-center gap-2 min-w-0">
                                     <span

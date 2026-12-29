@@ -151,6 +151,10 @@ export interface AppSettings {
   autoSync: boolean;
   language: AppLanguage;
   categories?: CategoryGroup[];
+  /** Custom user order for Knowledge Graph sidebar domains (synced via index.json) */
+  graphDomainOrder?: string[];
+  /** Custom user order for Knowledge Graph sidebar subtopics per domain (synced via index.json) */
+  graphSubtopicOrder?: Record<string, string[]>;
 }
 
 export const SPACE_CATEGORY_META: Record<

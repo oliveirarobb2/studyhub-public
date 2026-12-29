@@ -609,6 +609,12 @@ export async function syncLibraryToDrive(
     items: updatedItems,
     events,
     ...(currentSettings.categories ? { categories: currentSettings.categories } : {}),
+    ...(currentSettings.graphDomainOrder
+      ? { graphDomainOrder: currentSettings.graphDomainOrder }
+      : {}),
+    ...(currentSettings.graphSubtopicOrder
+      ? { graphSubtopicOrder: currentSettings.graphSubtopicOrder }
+      : {}),
   });
 
   return {
@@ -654,6 +660,8 @@ export async function restoreLibraryFromDrive(
     items?: StudyItem[];
     events?: StudyEvent[];
     categories?: CategoryGroup[];
+    graphDomainOrder?: string[];
+    graphSubtopicOrder?: Record<string, string[]>;
   };
 
   // Race-condition guard: if the user created/edited/deleted anything while Drive was downloading,
@@ -662,9 +670,24 @@ export async function restoreLibraryFromDrive(
     return { spaceCount: 0, itemCount: 0, downloadedFiles: 0, aborted: true };
   }
 
-  if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+  if (
+    (Array.isArray(payload.categories) && payload.categories.length > 0) ||
+    Array.isArray(payload.graphDomainOrder) ||
+    (payload.graphSubtopicOrder && typeof payload.graphSubtopicOrder === 'object')
+  ) {
     const cur = loadSettings();
-    saveSettings({ ...cur, categories: payload.categories });
+    saveSettings({
+      ...cur,
+      ...(Array.isArray(payload.categories) && payload.categories.length > 0
+        ? { categories: payload.categories }
+        : {}),
+      ...(Array.isArray(payload.graphDomainOrder)
+        ? { graphDomainOrder: payload.graphDomainOrder }
+        : {}),
+      ...(payload.graphSubtopicOrder && typeof payload.graphSubtopicOrder === 'object'
+        ? { graphSubtopicOrder: payload.graphSubtopicOrder }
+        : {}),
+    });
   }
 
   const spaces = Array.isArray(payload.spaces) ? payload.spaces : [];

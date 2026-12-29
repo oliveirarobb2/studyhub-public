@@ -61,3 +61,5 @@ Quick reference for continuing development on StudyHub in a fresh session.
   - Allow vertically resizing (e.g., drag handle / `resize-y` / expandable height) the Notes textarea and the `Add annotation...` input in the **Annotations & Notes** side panel across media items (PDFs, Audio, YouTube, Images, Links) so long notes and annotations are comfortable to read and edit.
 - **Study Session Timer (Header Button next to Calendar):**
   - Add a **Study Timer** button next to the **Calendar** button in the top header (`src/App.tsx`) to time or set countdown durations for study sessions (e.g., stopwatch + custom/Pomodoro countdown, optional live time indicator in the header, and gentle completion alert).
+- **Chronological Timestamp Sorting for YouTube Annotations (`MediaViewer.tsx`):**
+  - Automatically sort timestamped annotations on YouTube items by video timestamp (`mm:ss` / `hh:mm:ss`, ascending) so notes added out of order stay aligned with the video timeline.

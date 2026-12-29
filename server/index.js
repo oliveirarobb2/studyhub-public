@@ -233,6 +233,10 @@ function getStoredRefreshToken() {
 }
 
 function saveLocalRefreshToken(refreshToken) {
+  // Immediately activate the new token in the running process (even if .env had an older one)
+  process.env.GOOGLE_REFRESH_TOKEN = refreshToken;
+  cachedAccessToken = null;
+  cachedAccessExpiry = 0;
   try {
     fs.writeFileSync(
       LOCAL_TOKEN_FILE,

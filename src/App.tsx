@@ -2196,7 +2196,7 @@ export default function App() {
               ) : (
                 <>
                   {graphSidebarTree.domains.map((dom, domIdx) => {
-                    const isExpanded = expandedDomains[dom.domain] !== false;
+                    const isExpanded = Boolean(expandedDomains[dom.domain]);
                     const domNavKey = `gdom:${dom.domain}`;
                     const isDomActive = nav === domNavKey && !activeItemId;
                     const isDomDropBefore =
@@ -3190,6 +3190,72 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {/* Subtopics inside active Graph Domain */}
+              {nav.startsWith('gdom:') &&
+                nav !== 'gdom:__unmapped__' &&
+                (() => {
+                  const activeDomainName = nav.slice(5);
+                  const domEntry = graphSidebarTree.domains.find(
+                    (d) => d.domain === activeDomainName
+                  );
+                  if (!domEntry || domEntry.subtopics.length === 0) return null;
+                  return (
+                    <div className="space-y-2">
+                      <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        {tr(lang, 'subsections')}
+                      </h2>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {domEntry.subtopics.map((sub) => {
+                          const dotColor =
+                            sub.depths.advanced > 0
+                              ? '#f59e0b'
+                              : sub.depths.intermediate > 0
+                              ? '#6366f1'
+                              : '#10b981';
+                          return (
+                            <button
+                              key={sub.name}
+                              type="button"
+                              onClick={() => {
+                                setExpandedDomains((prev) => ({
+                                  ...prev,
+                                  [domEntry.domain]: true,
+                                }));
+                                setNav(`gsub:${domEntry.domain}::${sub.name}`);
+                              }}
+                              className="group flex items-center justify-between rounded-xl border border-surface-border bg-surface-raised hover:border-indigo-500/50 hover:bg-surface-hover/70 px-3.5 py-2.5 text-left transition"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: dotColor }}
+                                />
+                                <p className="text-xs font-semibold text-slate-100 group-hover:text-indigo-200 truncate transition">
+                                  {sub.name}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 ml-2 shrink-0">
+                                {sub.depths.beginner > 0 && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                )}
+                                {sub.depths.intermediate > 0 && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                                )}
+                                {sub.depths.advanced > 0 && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                                )}
+                                <span className="text-[11px] text-slate-500 ml-0.5">
+                                  {sub.count}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {/* Subsections inside active Space */}
               {activeSpace &&

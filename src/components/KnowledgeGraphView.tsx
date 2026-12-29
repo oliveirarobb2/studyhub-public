@@ -131,13 +131,17 @@ function normalizeToken(raw: string): string {
 }
 
 function extractLocalKeywords(item: StudyItem): Set<string> {
+  const safeContent =
+    item.type === 'canvas' || (item.content || '').startsWith('data:')
+      ? ''
+      : (item.content || '').slice(0, 600);
   const textParts = [
     item.title,
     ...(item.tags || []),
     ...(item.aiContext?.concepts || []),
     item.aiContext?.domain || '',
     item.aiContext?.subtopic || '',
-    (item.content || '').slice(0, 600),
+    safeContent,
     (item.transcript || '').slice(0, 400),
     ...item.annotations.slice(0, 8).map((a) => a.text),
   ];
@@ -152,8 +156,12 @@ function extractWikiTargets(item: StudyItem): string[] {
 }
 
 function buildCompactDigest(item: StudyItem, spaceName: string): string {
+  const safeContent =
+    item.type === 'canvas' || (item.content || '').startsWith('data:')
+      ? ''
+      : item.content || '';
   const rawSnippet = [
-    item.content || '',
+    safeContent,
     item.transcript || '',
     ...item.annotations.slice(0, 4).map((a) => a.text),
   ]

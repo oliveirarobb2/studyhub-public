@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Clock,
@@ -92,6 +92,49 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     return 288;
   });
   const [isResizingAnnotations, setIsResizingAnnotations] = useState(false);
+  const [annotationInputHeight, setAnnotationInputHeight] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('studyhub_annotation_input_height'));
+      if (saved >= 56 && saved <= 420) return saved;
+    } catch {
+      // ignore
+    }
+    return 68;
+  });
+  const [isResizingInput, setIsResizingInput] = useState(false);
+
+  const startAnnotationInputResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsResizingInput(true);
+    const startY = e.clientY;
+    const startH = annotationInputHeight;
+    let latestH = startH;
+
+    const cleanup = () => {
+      setIsResizingInput(false);
+      try {
+        localStorage.setItem('studyhub_annotation_input_height', String(latestH));
+      } catch {
+        // ignore
+      }
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      latestH = Math.min(420, Math.max(56, startH - (ev.clientY - startY)));
+      setAnnotationInputHeight(latestH);
+    };
+
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+  };
 
   const startAnnotationsResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -197,6 +240,26 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     }
   };
 
+  const sortAnnotations = (list: Annotation[]): Annotation[] => {
+    if (item.type !== 'youtube') return list;
+    return [...list].sort((a, b) => {
+      const hasA = typeof a.timestamp === 'number';
+      const hasB = typeof b.timestamp === 'number';
+      if (hasA && hasB) {
+        if (a.timestamp! !== b.timestamp!) return a.timestamp! - b.timestamp!;
+        return a.createdAt - b.createdAt;
+      }
+      if (hasA) return -1;
+      if (hasB) return 1;
+      return a.createdAt - b.createdAt;
+    });
+  };
+
+  const displayedAnnotations = useMemo(
+    () => sortAnnotations(item.annotations),
+    [item.annotations, item.type]
+  );
+
   const addAnnotation = () => {
     if (!newNote.trim()) return;
     const ann: Annotation = {
@@ -215,7 +278,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       ann.timestamp = newTime.trim() ? parseTimeInput(newTime) : ytCurrentSecRef.current;
     }
     onUpdate({
-      annotations: [...item.annotations, ann],
+      annotations: sortAnnotations([...item.annotations, ann]),
       updatedAt: Date.now(),
     });
     setNewNote('');
@@ -786,7 +849,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                 value={item.transcript || ''}
                 onChange={(e) => onUpdate({ transcript: e.target.value, updatedAt: Date.now() })}
                 placeholder="Paste a transcript or key spoken points here so Gemini can search across your audios…"
-                className="w-full h-44 rounded-xl bg-surface-raised border border-surface-border p-3.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full h-44 min-h-[120px] resize-y rounded-xl bg-surface-raised border border-surface-border p-3.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
             </div>
           </div>
@@ -896,7 +959,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
                 value={item.content}
                 onChange={(e) => onUpdate({ content: e.target.value, updatedAt: Date.now() })}
                 placeholder="Key takeaways, quotes, or formulas from this link…"
-                className="w-full h-64 rounded-xl bg-surface-raised border border-surface-border p-4 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full h-64 min-h-[140px] resize-y rounded-xl bg-surface-raised border border-surface-border p-4 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
             </div>
           </div>
@@ -935,8 +998,12 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
       </div>
 
       {/* Shield overlay during drag so PDF/YouTube iframes never swallow pointer events */}
-      {isResizingAnnotations && (
-        <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
+      {(isResizingAnnotations || isResizingInput) && (
+        <div
+          className={`fixed inset-0 z-50 select-none ${
+            isResizingInput ? 'cursor-row-resize' : 'cursor-col-resize'
+          }`}
+        />
       )}
 
       {/* Right side: Linked Annotations / Timestamps / Page Notes */}
@@ -951,12 +1018,12 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          {item.annotations.length === 0 && (
+          {displayedAnnotations.length === 0 && (
             <p className="text-xs text-slate-500 italic p-2">
               {t(lang, 'noAnnotationsYet')}
             </p>
           )}
-          {item.annotations.map((ann) => (
+          {displayedAnnotations.map((ann) => (
             <div
               key={ann.id}
               className="group rounded-lg bg-surface border border-surface-border p-2.5 text-xs space-y-1.5"
@@ -994,7 +1061,18 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
           ))}
         </div>
 
-        <div className="p-3 border-t border-surface-border space-y-2 bg-surface/50">
+        {/* Drag handle to vertically resize the annotation input area */}
+        <div
+          onPointerDown={startAnnotationInputResize}
+          className="relative h-px shrink-0 bg-surface-border hover:bg-indigo-400 active:bg-indigo-500 cursor-row-resize transition-colors z-10 flex items-center justify-center group"
+          title={t(lang, 'dragToResizeInput')}
+        >
+          <div className="absolute inset-x-0 -top-1.5 -bottom-1.5 cursor-row-resize flex items-center justify-center">
+            <span className="w-8 h-1 rounded-full bg-surface-border group-hover:bg-indigo-400 transition-colors" />
+          </div>
+        </div>
+
+        <div className="p-3 space-y-2 bg-surface/50 shrink-0">
           <div className="flex gap-2">
             {item.type === 'pdf' && (
               <input
@@ -1048,8 +1126,8 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addAnnotation();
             }}
             placeholder={t(lang, 'addAnnotationPlaceholder')}
-            rows={2}
-            className="w-full rounded-md bg-surface border border-surface-border px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
+            style={{ height: `${annotationInputHeight}px` }}
+            className="w-full rounded-md bg-surface border border-surface-border px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none leading-relaxed"
           />
           <button
             type="button"

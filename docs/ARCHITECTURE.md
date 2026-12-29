@@ -15,8 +15,9 @@ Quick reference for continuing development on StudyHub in a fresh session.
 | `src/lib/mathEval.ts` | Zero-dependency recursive-descent scientific expression evaluator + `findRealRoots` numerical root finder (`f(x) = 0`). |
 | `src/lib/i18n.ts` | UI translations (`en`, `pt`, `es`) via `t(lang, key)`. |
 | `src/components/NoteEditor.tsx` | Markdown + LaTeX editor with resizable Split pane, live full-size preview in new browser tab (`Open Tab`), PDF export, and indent toggle. |
-| `src/components/MediaViewer.tsx` | Viewer for PDFs (`Open in Window`), Images (`Download`, OCR), Audio (record + verbatim Gemini transcription), YouTube (YouTube IFrame Player API with live timestamp sync, instant `seekTo`, auto-title), and Links (auto-title via `/api/link/preview`, concise AI summary replacing notes & refining title, `Create Note`), with top-bar action portal and resizable Annotations panel. |
+| `src/components/MediaViewer.tsx` | Viewer for PDFs (`Open in Window`), Images (`Download`, OCR), Audio (record + verbatim Gemini transcription), YouTube (YouTube IFrame Player API with live timestamp sync, instant `seekTo`, auto-title, chronological timestamp annotation sorting), and Links (auto-title via `/api/link/preview`, concise AI summary replacing notes & refining title, `Create Note`), with top-bar action portal and horizontally/vertically resizable Annotations & Notes panel. |
 | `src/components/CalendarView.tsx` | Monthly Study Calendar (`nav === 'calendar'`) with return-to-previous section/item on close (`calendarReturnRef`), manual event CRUD, section filtering, linked syllabus files (`sourceItemId` + `StudyItem.syllabusPlanConfig`, icon-only re-sync & delete-file-with-tasks controls), and AI Syllabus Planner (`PDF`/`Image`/`TXT`/`MD` upload auto-saved to StudyHub & Drive, or existing file picker → Gemini JSON schedule → review & smart re-sync preserving completed events). |
+| `src/components/StudyTimer.tsx` | Top-bar Study Session Timer popover next to Calendar with Countdown (presets `5/15/25/45/60m` + custom minutes) & Stopwatch modes, wall-clock drift-free timing, live header readout, and optional Web Audio completion chime. |
 | `src/components/CalculatorWidget.tsx` | Floating draggable, vertically resizable Scientific Calculator + multi-function Grapher (`f(x)`), auto-closing function parens, equation root solver + auto-plot, and export to active section (Markdown table / PNG). |
 | `src/components/NewSpaceModal.tsx` | Create/edit Space or Subsection (category `<select>` dropdown) + in-modal delete confirmation (`move-up` vs `delete-all`). |
 | `src/components/CategoryModal.tsx` | Create/edit/delete top-level categories (`Classes`, `Topics`, `Projects`, or custom) with move/delete-all choice. |
@@ -30,7 +31,7 @@ Quick reference for continuing development on StudyHub in a fresh session.
 
 1. **Google Drive Sync & Race-Condition Safety:**
    - On startup (`hydrateFromDriveIfConnected`), whenever permanent Drive OAuth is connected, StudyHub **always pulls the latest snapshot from Google Drive before rendering the workspace** (falling back cleanly to local IndexedDB if offline), preventing stale browsers from ever overwriting newer Drive data.
-   - `runDriveSync` always merges `driveFolderId` and `lastSyncedAt` onto `settingsRef.current` (never a stale pre-await snapshot) so concurrent local edits (like category reordering) are never reverted.
+   - `runDriveSync` always merges `driveFolderId` and `lastSyncedAt` onto `settingsRef.current` (never a stale pre-await snapshot) so concurrent local edits (like category reordering) are never reverted. When permanent server OAuth is active (`isServerDriveConnected()`), transient sync failures (e.g., Render free-tier cold-start timeouts) trigger up to 3 automatic backoff retries (`12s`, `25s`, `45s`) plus an `online` recovery listener.
    - `dirtyVersionRef` and `lastLocalChangeAtRef` prevent `pullOnFocus` from overwriting recent local edits or deletions.
    - `deleteSpace(id, 'delete-all')` and `deleteCategory(id, 'delete-all')` delete items + `db.files` blobs locally; `syncLibraryToDrive` then moves orphaned Drive `files/` and `notes/` entries to Google Drive Trash (when `studyhub_drive_restored === 'true'`).
    - Renaming a space or moving notes up (`deleteSpace(..., 'move-up')`) clears `noteSyncedAt` on affected notes so their `.md` frontmatter `section:` updates on next sync without altering `updatedAt`.
@@ -44,8 +45,8 @@ Quick reference for continuing development on StudyHub in a fresh session.
 3. **`localStorage` Keys:**
    - `studyhub_settings_v1` (or `studyhub_demo_settings_v1`): `AppSettings` (includes `language` and `categories`).
    - `studyhub_theme`: `'dark' | 'light' | 'gray'` (also applied in `index.html` pre-hydration).
-   - `studyhub_sidebar_width`, `studyhub_note_split_pct`, `studyhub_annotations_width`.
-   - `studyhub_calc_history_v1`, `studyhub_calc_height_v1`.
+   - `studyhub_sidebar_width`, `studyhub_note_split_pct`, `studyhub_annotations_width`, `studyhub_annotation_input_height`.
+   - `studyhub_calc_history_v1`, `studyhub_calc_height_v1`, `studyhub_timer_minutes`, `studyhub_timer_sound`.
    - `studyhub_indent_paragraphs`, `studyhub_drive_restored`, `studyhub_app_token`.
 
 4. **Dual-Repository Workflow:**
@@ -54,12 +55,5 @@ Quick reference for continuing development on StudyHub in a fresh session.
 
 ## Future Improvements / Backlog
 
-- **Render Free-Tier Cold-Start Sync Resilience:**
-  - Add automatic retry with backoff in `runDriveSync` (e.g., retry after ~10–15s when `/api/drive/token` fails due to a Render cold-start timeout/502) so the sync indicator recovers automatically without requiring a manual click.
-  - Optionally add a conflict/freshness check on `focus` when returning to an idle tab after editing on another device, before pushing local edits over a newer remote `index.json`.
-- **Resizable Annotations & Notes Inputs (`MediaViewer.tsx`):**
-  - Allow vertically resizing (e.g., drag handle / `resize-y` / expandable height) the Notes textarea and the `Add annotation...` input in the **Annotations & Notes** side panel across media items (PDFs, Audio, YouTube, Images, Links) so long notes and annotations are comfortable to read and edit.
-- **Study Session Timer (Header Button next to Calendar):**
-  - Add a **Study Timer** button next to the **Calendar** button in the top header (`src/App.tsx`) to time or set countdown durations for study sessions (e.g., stopwatch + custom/Pomodoro countdown, optional live time indicator in the header, and gentle completion alert).
-- **Chronological Timestamp Sorting for YouTube Annotations (`MediaViewer.tsx`):**
-  - Automatically sort timestamped annotations on YouTube items by video timestamp (`mm:ss` / `hh:mm:ss`, ascending) so notes added out of order stay aligned with the video timeline.
+- **Multi-Device Idle-Tab Freshness Check:**
+  - Optionally add a remote `index.json` freshness/conflict check on `focus` when returning to an idle tab after editing on another device, before pushing local edits over a newer remote snapshot.

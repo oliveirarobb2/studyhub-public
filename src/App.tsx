@@ -65,6 +65,7 @@ import {
 } from './components/CategoryModal';
 import { CalculatorWidget, type CalcHistoryEntry } from './components/CalculatorWidget';
 import { CalendarView } from './components/CalendarView';
+import { StudyTimer } from './components/StudyTimer';
 import { LoginGate } from './components/LoginGate';
 import { IS_DEMO_MODE } from './lib/demo';
 import {
@@ -311,6 +312,9 @@ export default function App() {
     !IS_DEMO_MODE &&
     (Boolean(settingsRef.current.googleClientId.trim()) || isServerDriveConnected());
 
+  const syncRetryCountRef = useRef(0);
+  const SYNC_RETRY_DELAYS_MS = [12000, 25000, 45000];
+
   const runDriveSync = async (interactive = false) => {
     if (syncingRef.current || !hasDriveReady()) return;
     if (!interactive && !hasActiveDriveToken()) return;
@@ -327,6 +331,7 @@ export default function App() {
         undefined,
         { allowCleanup }
       );
+      syncRetryCountRef.current = 0;
       localStorage.setItem('studyhub_drive_restored', 'true');
       const latest = settingsRef.current;
       const next: AppSettings = {
@@ -354,6 +359,20 @@ export default function App() {
       setDriveSyncError(msg);
       setDriveSyncState('error');
       syncStateRef.current = 'error';
+      // Safe automatic backoff retry for transient Render cold-start / network hiccups
+      // (only when permanent server OAuth is active — never triggers OAuth popups)
+      if (
+        isServerDriveConnected() &&
+        settingsRef.current.autoSync &&
+        syncRetryCountRef.current < SYNC_RETRY_DELAYS_MS.length
+      ) {
+        const delay = SYNC_RETRY_DELAYS_MS[syncRetryCountRef.current];
+        syncRetryCountRef.current += 1;
+        if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = window.setTimeout(() => {
+          void runDriveSync(false);
+        }, delay);
+      }
     } finally {
       syncingRef.current = false;
     }
@@ -362,6 +381,7 @@ export default function App() {
   const scheduleAutoSync = (delayMs = 8000) => {
     dirtyVersionRef.current += 1;
     lastLocalChangeAtRef.current = Date.now();
+    syncRetryCountRef.current = 0;
     broadcastChange();
     if (!hasDriveReady()) return;
     setDriveSyncState('dirty');
@@ -383,7 +403,22 @@ export default function App() {
     } catch {
       // ignore if unsupported
     }
+    const handleOnline = () => {
+      if (
+        isServerDriveConnected() &&
+        settingsRef.current.autoSync &&
+        (syncStateRef.current === 'error' || syncStateRef.current === 'dirty')
+      ) {
+        syncRetryCountRef.current = 0;
+        if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = window.setTimeout(() => {
+          void runDriveSync(false);
+        }, 1500);
+      }
+    };
+    window.addEventListener('online', handleOnline);
     return () => {
+      window.removeEventListener('online', handleOnline);
       if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
       channelRef.current?.close();
     };
@@ -1539,6 +1574,9 @@ export default function App() {
             <CalendarDays className="w-3.5 h-3.5 text-indigo-400" />
             <span className="hidden sm:inline">{tr(lang, 'calendar')}</span>
           </button>
+
+          {/* Study Session Timer */}
+          <StudyTimer language={lang} />
 
           {/* Quick create dropdown */}
           <div className="relative">

@@ -40,6 +40,7 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
 - **Study Calendar & AI Syllabus Planner:**
   - Monthly study calendar accessible right next to the search bar (closing it returns directly to your previously open section/file) with manual event creation/editing (`Study`, `Exam`, `Assignment`, `Review`), completion tracking, section filters, and Google Drive sync.
   - **AI Plan from Syllabus (Linked Files & Smart Re-Sync):** upload a new syllabus (`PDF`, `Image`, `.txt`, `.md`) — automatically saved in your section and synced to Google Drive — or pick an existing StudyHub file. Every generated event links back to its source file (`sourceItemId`); if you later edit or replace the syllabus file, StudyHub highlights it and lets Gemini update pending sessions while preserving already-completed tasks — or delete the file and all its linked tasks in one click.
+  - **Study Session Timer:** header timer right next to Calendar with **Countdown** (quick `5/15/25/45/60m` presets + custom minutes) and **Stopwatch** modes, live header readout, and optional gentle completion chime.
 - **Floating Scientific Calculator & Function Grapher:**
   - Draggable, vertically resizable floating window with `DEG`/`RAD` toggle, auto-closing function parentheses, and clickable history.
   - **Equation Root Solver (`f(x) = 0`):** type any expression with `x` (e.g. `x^2 - 4`, `cos(x)`, `2x + 1 = 5`) to compute real roots and automatically plot the curve with highlighted root markers on the **Graph** tab.
@@ -47,10 +48,10 @@ StudyHub is a self-hosted, distraction-free study workspace that brings together
   - **Save to Section:** one-click export of the full calculation history as a Markdown table note, or the plotted graph as a PNG image, directly into the active section.
 - **Handwriting Canvas:** Pressure-sensitive stylus canvas (pen, highlighter, eraser, colors, size, undo/redo) with **grid / lined / blank** paper backgrounds. Saves composited dark-background PNGs to Google Drive and converts handwriting to LaTeX via Gemini Vision.
 - **PDF, Audio, YouTube, Photos & Links:**
-  - Drag-and-drop upload for PDFs, audio (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), images, and `.md`/`.txt` notes, plus a **resizable Annotations & Notes panel** on all media views.
+  - Drag-and-drop upload for PDFs, audio (`.mp3`, `.wav`, `.ogg`, `.opus`, `.oga`, `.m4a`, `.aac`, `.flac`, `.wma`, `.webm`), images, and `.md`/`.txt` notes, plus a **horizontally & vertically resizable Annotations & Notes panel** on all media views.
   - **PDFs:** embedded viewer with page-numbered annotations (`p.12`), **Open in Window** for distraction-free reading in a separate window, and native Gemini PDF reading.
   - **Audio:** live mic recorder, upload, playback with clickable timestamp annotations, and one-click **verbatim transcription** straight into the searchable **Transcription** box.
-  - **YouTube:** embedded YouTube IFrame Player with **live timestamp tracking** (auto-follows playback/pause), instant `seekTo` jumps, automatic video title fill, and clickable `mm:ss` annotations (mirrored as `.md` in Drive `notes/`).
+  - **YouTube:** embedded YouTube IFrame Player with **live timestamp tracking** (auto-follows playback/pause), instant `seekTo` jumps, automatic video title fill, and **chronologically sorted** clickable `mm:ss` annotations (mirrored as `.md` in Drive `notes/`).
   - **Web Links:** automatic title detection from URL/page metadata, one-click concise **AI summary** (auto-refining the title and replacing notes), and one-click **Create Note** (also mirrored as `.md` in Drive `notes/`).
   - **Images / Whiteboards:** full-size viewer + one-click **Download** and **Extract Text / LaTeX**.
 - **Themes & Languages:**

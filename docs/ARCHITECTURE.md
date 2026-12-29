@@ -51,3 +51,9 @@ Quick reference for continuing development on StudyHub in a fresh session.
 4. **Dual-Repository Workflow:**
    - Private repo: `studyhub` (`oliveirarobb2/studyhub.git`) — keep local Windows launcher entries in `.gitignore` unstaged.
    - Public mirror: `studyhub-public` (`oliveirarobb2/studyhub-public.git`) — mirror feature commits cleanly via `git diff HEAD~1 HEAD --output=<patch>` + `git apply`.
+
+## Future Improvements / Backlog
+
+- **Render Free-Tier Cold-Start Sync Resilience:**
+  - Add automatic retry with backoff in `runDriveSync` (e.g., retry after ~10–15s when `/api/drive/token` fails due to a Render cold-start timeout/502) so the sync indicator recovers automatically without requiring a manual click.
+  - Optionally add a conflict/freshness check on `focus` when returning to an idle tab after editing on another device, before pushing local edits over a newer remote `index.json`.

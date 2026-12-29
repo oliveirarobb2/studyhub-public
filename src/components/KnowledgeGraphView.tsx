@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FilePlus2,
   FileText,
   FolderPlus,
   GitBranch,
@@ -43,6 +44,13 @@ interface KnowledgeGraphViewProps {
     description: string;
     parentId?: string;
   }) => Promise<Space | void> | void;
+  onCreateSketchNote: (data: {
+    title: string;
+    reason: string;
+    domain: string;
+    subtopic: string;
+    depth: TopicDepth;
+  }) => Promise<StudyItem | void> | void;
   onOpenSpace: (spaceId: string) => void;
   onOpenItem: (itemId: string) => void;
   onClose?: () => void;
@@ -56,6 +64,7 @@ interface SuggestedTopic {
   depth: TopicDepth;
   reason: string;
   parentNodeId: string;
+  domainName: string;
   created?: boolean;
 }
 
@@ -215,6 +224,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   language,
   onSaveItemsAiContext,
   onCreateSpace,
+  onCreateSketchNote,
   onOpenSpace,
   onOpenItem,
   onClose,
@@ -934,6 +944,10 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
         suggestions?: Array<{ title?: string; depth?: string; reason?: string }>;
       };
       const rawList = Array.isArray(parsed) ? parsed : parsed?.suggestions || [];
+      const resolvedDomain =
+        node.domainName && node.domainName !== t(language, 'graphUnmapped')
+          ? node.domainName
+          : node.label;
       const created: SuggestedTopic[] = rawList
         .filter((s) => s?.title)
         .slice(0, 5)
@@ -943,6 +957,7 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
           depth: normalizeDepth(s.depth),
           reason: String(s.reason || '').trim(),
           parentNodeId: node.id,
+          domainName: resolvedDomain,
         }));
 
       setSuggestions((prev) => [
@@ -966,6 +981,19 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
       color,
       description: sug.reason,
       parentId: parentSpace?.id || undefined,
+    });
+    setSuggestions((prev) =>
+      prev.map((s) => (s.id === sug.id ? { ...s, created: true } : s))
+    );
+  };
+
+  const handleCreateSketchNoteFromSuggestion = async (sug: SuggestedTopic) => {
+    await onCreateSketchNote({
+      title: sug.title,
+      reason: sug.reason,
+      domain: sug.domainName,
+      subtopic: sug.title,
+      depth: sug.depth,
     });
     setSuggestions((prev) =>
       prev.map((s) => (s.id === sug.id ? { ...s, created: true } : s))
@@ -1589,7 +1617,19 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
                 {selectedNode.ghost.reason}
               </p>
 
-              <div className="space-y-1.5 pt-1">
+              <button
+                type="button"
+                disabled={selectedNode.ghost.created}
+                onClick={() => void handleCreateSketchNoteFromSuggestion(selectedNode.ghost!)}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition disabled:opacity-50"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+                {selectedNode.ghost.created
+                  ? t(language, 'graphCreated')
+                  : `+ ${t(language, 'graphCreateNoteInSketch')}`}
+              </button>
+
+              <div className="space-y-1.5 pt-2 border-t border-surface-border">
                 <label className="text-[11px] text-slate-400">
                   {t(language, 'graphParentSection')}
                 </label>
@@ -1610,8 +1650,9 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
 
               <button
                 type="button"
+                disabled={selectedNode.ghost.created}
                 onClick={() => void handleCreateFromSuggestion(selectedNode.ghost!)}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition"
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-medium bg-surface border border-surface-border text-slate-200 hover:border-indigo-500/40 hover:text-white transition disabled:opacity-50"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
                 {t(language, 'graphCreateSubsection')}
@@ -1847,17 +1888,28 @@ Respond in ${langLabel}. Do NOT repeat existing subtopics, concepts already mast
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-400 leading-snug">{sug.reason}</p>
-                        <button
-                          type="button"
-                          disabled={sug.created}
-                          onClick={() => void handleCreateFromSuggestion(sug)}
-                          className="w-full inline-flex items-center justify-center gap-1 py-1 rounded-md text-[11px] font-medium bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 transition disabled:opacity-50"
-                        >
-                          <FolderPlus className="w-3 h-3" />
-                          {sug.created
-                            ? t(language, 'graphCreated')
-                            : t(language, 'graphCreateSubsection')}
-                        </button>
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={sug.created}
+                            onClick={() => void handleCreateSketchNoteFromSuggestion(sug)}
+                            className="flex-1 inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium bg-indigo-500 hover:bg-indigo-400 text-white transition disabled:opacity-50"
+                          >
+                            <FilePlus2 className="w-3 h-3" />
+                            {sug.created
+                              ? t(language, 'graphCreated')
+                              : `+ ${t(language, 'graphCreateNoteInSketch')}`}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sug.created}
+                            onClick={() => void handleCreateFromSuggestion(sug)}
+                            className="inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium bg-surface border border-surface-border text-slate-300 hover:text-white hover:border-indigo-500/40 transition disabled:opacity-50"
+                            title={t(language, 'graphCreateSubsection')}
+                          >
+                            <FolderPlus className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

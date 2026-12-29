@@ -44,6 +44,7 @@ import type {
   SpaceCategory,
   StudyEvent,
   StudyItem,
+  TopicDepth,
 } from './types';
 import { DEFAULT_CATEGORIES, ITEM_TYPE_LABELS } from './types';
 import { itemTypeLabel, t as tr } from './lib/i18n';
@@ -1682,6 +1683,43 @@ export default function App() {
     return sp;
   };
 
+  const createSketchNoteFromGraph = async (data: {
+    title: string;
+    reason: string;
+    domain: string;
+    subtopic: string;
+    depth: TopicDepth;
+  }): Promise<StudyItem> => {
+    const now = Date.now();
+    const content = data.reason
+      ? `# ${data.title}\n\n> ${data.reason}\n\n`
+      : `# ${data.title}\n\n`;
+    const item: StudyItem = {
+      id: uid('item'),
+      spaceId: SKETCH_SPACE_ID,
+      type: 'note',
+      title: data.title,
+      content,
+      tags: [],
+      pinned: false,
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+      aiContext: {
+        domain: data.domain,
+        subtopic: data.subtopic,
+        depth: data.depth,
+        concepts: [],
+        analyzedAt: now,
+        sourceUpdatedAt: now,
+      },
+    };
+    await db.items.add(item);
+    setItems((prev) => [item, ...prev]);
+    scheduleAutoSync(800);
+    return item;
+  };
+
   const spaceById = (id: string) =>
     id === SKETCH_SPACE_ID
       ? { id: SKETCH_SPACE_ID, name: 'Sketch', category: 'topic' as SpaceCategory, color: '#94a3b8', createdAt: 0 }
@@ -3003,6 +3041,7 @@ export default function App() {
               language={lang}
               onSaveItemsAiContext={saveItemsAiContext}
               onCreateSpace={createSpaceFromGraph}
+              onCreateSketchNote={createSketchNoteFromGraph}
               onOpenSpace={(spaceId) => {
                 calendarReturnRef.current = null;
                 setNav(spaceId);
